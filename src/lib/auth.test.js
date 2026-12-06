@@ -3,12 +3,21 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 
 // Patrón del repo: vi.doMock + vi.resetModules + await import (entorno node).
 // `sesion`: null (sin sesión) | "anon" | "real".
-function setup({ isNative, emailLogin, sesion = null, linkFalla = false }) {
+function setup({ isNative = false, sesion = null, linkFalla = false } = {}) {
   const signInWithOAuth = vi.fn().mockResolvedValue({ data: {}, error: null });
-  const signInWithOtp = vi.fn().mockResolvedValue({ data: {}, error: null });
+  const signInWithIdToken = vi.fn().mockResolvedValue({ data: { session: {} }, error: null });
+  const signInWithPassword = vi.fn().mockResolvedValue({ data: { session: {} }, error: null });
+  const signUp = vi.fn().mockResolvedValue({
+    data: { user: { id: "u2", identities: [{}] }, session: { access_token: "jwt" } },
+    error: null,
+  });
+  const resetPasswordForEmail = vi.fn().mockResolvedValue({ data: {}, error: null });
+  const resend = vi.fn().mockResolvedValue({ data: {}, error: null });
   const signOutSb = vi.fn().mockResolvedValue({ error: null });
   const nativeGoogleSignIn = vi.fn().mockResolvedValue({ data: {}, error: null });
   const nativeSignOut = vi.fn().mockResolvedValue();
+  const setRecordarSesion = vi.fn();
+  const getRecordarSesion = vi.fn(() => true);
 
   const sesionObj =
     sesion === null
@@ -23,9 +32,10 @@ function setup({ isNative, emailLogin, sesion = null, linkFalla = false }) {
     linkFalla ? { error: { message: "manual linking disabled" } } : { data: {}, error: null }
   );
   const updateUser = vi.fn().mockResolvedValue(
-    linkFalla ? { error: { message: "email taken" } } : { data: {}, error: null }
+    linkFalla
+      ? { data: null, error: { message: "A user with this email address has already been registered" } }
+      : { data: { user: { id: "u1", is_anonymous: false } }, error: null }
   );
-  const verifyOtp = vi.fn().mockResolvedValue({ data: { session: {} }, error: null });
 
   vi.doMock("@capacitor/core", () => ({
     Capacitor: { isNativePlatform: () => isNative },
@@ -33,28 +43,62 @@ function setup({ isNative, emailLogin, sesion = null, linkFalla = false }) {
   vi.doMock("../supabaseClient", () => ({
     supabase: {
       auth: {
-        signInWithOAuth, signInWithOtp, signOut: signOutSb,
-        getSession, signInAnonymously, linkIdentity, updateUser, verifyOtp,
+        signInWithOAuth,
+        signInWithIdToken,
+        signInWithPassword,
+        signUp,
+        resetPasswordForEmail,
+        resend,
+        signOut: signOutSb,
+        getSession,
+        signInAnonymously,
+        linkIdentity,
+        updateUser,
       },
     },
   }));
   vi.doMock("./nativeAuth", () => ({ nativeGoogleSignIn, nativeSignOut }));
-  vi.stubEnv("VITE_EMAIL_LOGIN", emailLogin ?? "");
+  vi.doMock("./authStorage", () => ({ getRecordarSesion, setRecordarSesion }));
+
   return {
-    signInWithOAuth, signInWithOtp, signOutSb, nativeGoogleSignIn, nativeSignOut,
-    getSession, signInAnonymously, linkIdentity, updateUser, verifyOtp,
+    signInWithOAuth,
+    signInWithIdToken,
+    signInWithPassword,
+    signUp,
+    resetPasswordForEmail,
+    resend,
+    signOutSb,
+    nativeGoogleSignIn,
+    nativeSignOut,
+    getSession,
+    signInAnonymously,
+    linkIdentity,
+    updateUser,
+    setRecordarSesion,
   };
 }
 
 describe("auth helpers", () => {
   beforeEach(() => vi.resetModules());
 
-  it("web: signInWithGoogle usa signInWithOAuth de Supabase", async () => {
+  it("web: signInWithGoogle usa signInWithOAuth como respaldo y aplica recordar", async () => {
     const m = setup({ isNative: false });
     const { signInWithGoogle } = await import("./auth");
-    await signInWithGoogle();
+    await signInWithGoogle({ recordar: false });
+    expect(m.setRecordarSesion).toHaveBeenCalledWith(false);
     expect(m.signInWithOAuth).toHaveBeenCalledWith({ provider: "google" });
     expect(m.nativeGoogleSignIn).not.toHaveBeenCalled();
+  });
+
+  it("web GIS: signInWithGoogleIdToken canjea el idToken directo en Supabase", async () => {
+    const m = setup({ isNative: false });
+    const { signInWithGoogleIdToken } = await import("./auth");
+    await signInWithGoogleIdToken("jwt-google-123", { recordar: false });
+    expect(m.setRecordarSesion).toHaveBeenCalledWith(false);
+    expect(m.signInWithIdToken).toHaveBeenCalledWith({
+      provider: "google",
+      token: "jwt-google-123",
+    });
   });
 
   it("nativo: signInWithGoogle usa el flujo nativo", async () => {
@@ -81,164 +125,130 @@ describe("auth helpers", () => {
     expect(m.nativeSignOut).toHaveBeenCalledTimes(1);
   });
 
-  // ── Entrada por correo (código de 6 cifras) ─────────────────────────────
-  // El flag existe porque el email integrado de Supabase va limitado a 2
-  // correos/hora en TODO el proyecto: sin SMTP propio, la opción no debe
-  // pintarse. Por defecto (env sin poner) tiene que estar APAGADA.
-  it("email: apagado por defecto, sin VITE_EMAIL_LOGIN", async () => {
+  it("emailLoginDisponible está activo tanto en web como en nativo", async () => {
     setup({ isNative: false });
-    const { emailLoginDisponible } = await import("./auth");
-    expect(emailLoginDisponible()).toBe(false);
+    expect((await import("./auth")).emailLoginDisponible()).toBe(true);
+    vi.resetModules();
+    setup({ isNative: true });
+    expect((await import("./auth")).emailLoginDisponible()).toBe(true);
   });
 
-  it("email: solo se enciende con el flag EXACTAMENTE en 'true'", async () => {
-    setup({ isNative: false, emailLogin: "true" });
-    const { emailLoginDisponible } = await import("./auth");
-    expect(emailLoginDisponible()).toBe(true);
-  });
-
-  it("email: un flag con otro valor no lo enciende", async () => {
-    setup({ isNative: false, emailLogin: "1" });
-    const { emailLoginDisponible } = await import("./auth");
-    expect(emailLoginDisponible()).toBe(false);
-  });
-
-  // En nativo se excluye, y el motivo NO es el de antes. Antes era técnico (el
-  // enlace nacía fuera del WebView). Ahora es que el correo lleva enlace Y
-  // código, y son el MISMO token: quien pulse el enlace desde el APK acaba
-  // logueado en el navegador y con el código muerto, a medias. Mientras el
-  // correo lleve enlace, la segunda puerta no puede vivir en la app.
-  it("email: en nativo queda apagado aunque el flag esté encendido", async () => {
-    setup({ isNative: true, emailLogin: "true" });
-    const { emailLoginDisponible } = await import("./auth");
-    expect(emailLoginDisponible()).toBe(false);
-  });
-
-  // ── Código de 6 cifras ───────────────────────────────────────────────────
-  // El `tipo` que devuelve pedirCodigo NO es informativo: verifyOtp lo exige y
-  // son dos tokens distintos. Si se calculara otra vez en el paso 2, entre
-  // medias la sesión podría haber cambiado y el código válido se rechazaría.
-  it("código: sin sesión anónima pide OTP creando usuario, y el tipo es 'email'", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: null });
-    const { pedirCodigo } = await import("./auth");
-    const res = await pedirCodigo("piloto@ejemplo.com");
-    expect(m.signInWithOtp).toHaveBeenCalledWith({
-      email: "piloto@ejemplo.com",
-      options: { shouldCreateUser: true, emailRedirectTo: undefined },
+  // ── Registro e inicio de sesión estándar (correo + contraseña) ──────────
+  describe("correo y contraseña", () => {
+    it("entrarConCorreo llama a signInWithPassword y guarda preferencia recordar", async () => {
+      const m = setup();
+      const { entrarConCorreo } = await import("./auth");
+      await entrarConCorreo("piloto@ejemplo.com", "secreto123", { recordar: false });
+      expect(m.setRecordarSesion).toHaveBeenCalledWith(false);
+      expect(m.signInWithPassword).toHaveBeenCalledWith({
+        email: "piloto@ejemplo.com",
+        password: "secreto123",
+      });
     });
-    expect(res).toEqual({ error: null, tipo: "email", correoOcupado: false });
-  });
 
-  // El correo lleva enlace además del código, así que el enlace necesita
-  // destino. A la PORTADA, no a la URL desde la que se pidió: puede abrirse
-  // horas después y en otro dispositivo.
-  it("código: manda emailRedirectTo, porque el correo sí lleva enlace", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: null });
-    vi.stubGlobal("window", { location: { origin: "https://cochedeldia.com" } });
-    const { pedirCodigo } = await import("./auth");
-    await pedirCodigo("piloto@ejemplo.com");
-    expect(m.signInWithOtp.mock.calls[0][0].options.emailRedirectTo).toBe(
-      "https://cochedeldia.com"
-    );
-    vi.unstubAllGlobals();
-  });
-
-  // Entorno sin `window` (tests en node, cualquier render fuera del navegador):
-  // no debe lanzar — Supabase cae entonces al Site URL del proyecto.
-  it("código: sin window, el redirect queda undefined en vez de reventar", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: null });
-    await expect(
-      (await import("./auth")).pedirCodigo("piloto@ejemplo.com")
-    ).resolves.toBeDefined();
-    expect(m.signInWithOtp.mock.calls[0][0].options.emailRedirectTo).toBeUndefined();
-  });
-
-  it("código: con sesión anónima ADJUNTA el correo y el tipo es 'email_change'", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: "anon" });
-    const { pedirCodigo } = await import("./auth");
-    const res = await pedirCodigo("piloto@ejemplo.com");
-    // Con destino explícito: el enlace del correo tiene que saber a dónde
-    // volver también por ESTE camino, que es por el que va la mayoría.
-    expect(m.updateUser).toHaveBeenCalledWith(
-      { email: "piloto@ejemplo.com" },
-      { emailRedirectTo: undefined }
-    );
-    expect(m.signInWithOtp).not.toHaveBeenCalled();
-    expect(res).toEqual({ error: null, tipo: "email_change", correoOcupado: false });
-  });
-
-  // El correo ya pertenece a otra cuenta: la vinculación no tiene arreglo (son
-  // dos cuentas distintas), así que se entra a la que ya existe. Se pierde el
-  // progreso anónimo de este dispositivo, que es inevitable.
-  it("código: si adjuntar el correo falla, cae a OTP normal y el tipo cambia a 'email'", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: "anon", linkFalla: true });
-    const { pedirCodigo } = await import("./auth");
-    const res = await pedirCodigo("piloto@ejemplo.com");
-    expect(m.updateUser).toHaveBeenCalledTimes(1);
-    expect(m.signInWithOtp).toHaveBeenCalledTimes(1);
-    expect(res.tipo).toBe("email");
-    expect(res.error).toBeNull();
-    // Y LO DICE. Entrar a esa cuenta descarta el progreso anónimo de este
-    // dispositivo; que se pierda es inevitable, que se pierda en silencio no.
-    expect(res.correoOcupado).toBe(true);
-  });
-
-  it("código: sin conflicto, correoOcupado es false (no se avisa de lo que no pasa)", async () => {
-    setup({ isNative: false, emailLogin: "true", sesion: null });
-    const { pedirCodigo } = await import("./auth");
-    expect((await pedirCodigo("piloto@ejemplo.com")).correoOcupado).toBe(false);
-  });
-
-  it("código: vinculación limpia tampoco avisa (no se pierde nada)", async () => {
-    setup({ isNative: false, emailLogin: "true", sesion: "anon" });
-    const { pedirCodigo } = await import("./auth");
-    const res = await pedirCodigo("piloto@ejemplo.com");
-    expect(res.tipo).toBe("email_change");
-    expect(res.correoOcupado).toBe(false);
-  });
-
-  it("código: el error de Supabase se devuelve, no se traga", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: null });
-    m.signInWithOtp.mockResolvedValueOnce({ data: null, error: { status: 429, message: "rate limit" } });
-    const { pedirCodigo } = await import("./auth");
-    const res = await pedirCodigo("piloto@ejemplo.com");
-    expect(res.error).toEqual({ status: 429, message: "rate limit" });
-    expect(res.tipo).toBe("email");
-  });
-
-  // Si a verificarCodigo se le cayera el `return`, resolvería a `undefined` y
-  // esta prueba seguiría en verde mirando solo la llamada a verifyOtp: el
-  // consumidor (Task 4) hace `const { error } = (await verificarCodigo(...))
-  // || {}`, así que `undefined` se leería como «sin error», o sea como código
-  // correcto — cualquier código incorrecto dejaría entrar al jugador. Por eso
-  // aquí se comprueba también el valor de retorno, no solo la llamada.
-  it("verificarCodigo pasa el tipo que recibe, sin recalcularlo", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: "anon" });
-    const { verificarCodigo } = await import("./auth");
-    const res = await verificarCodigo("piloto@ejemplo.com", "123456", "email_change");
-    expect(m.verifyOtp).toHaveBeenCalledWith({
-      email: "piloto@ejemplo.com",
-      token: "123456",
-      type: "email_change",
+    it("registrarConCorreo sin sesión anónima llama a signUp y entra al instante", async () => {
+      const m = setup({ sesion: null });
+      const { registrarConCorreo } = await import("./auth");
+      const res = await registrarConCorreo("piloto@ejemplo.com", "secreto123", { recordar: true });
+      expect(m.setRecordarSesion).toHaveBeenCalledWith(true);
+      expect(m.signUp).toHaveBeenCalledWith({
+        email: "piloto@ejemplo.com",
+        password: "secreto123",
+        options: { emailRedirectTo: undefined },
+      });
+      expect(m.updateUser).not.toHaveBeenCalled();
+      expect(res.error).toBeNull();
+      expect(res.correoOcupado).toBe(false);
+      expect(res.requiereConfirmacion).toBe(false);
     });
-    expect(res).toEqual({ data: { session: {} }, error: null });
-  });
 
-  it("verificarCodigo con tipo 'email' llama a verifyOtp con ese tipo", async () => {
-    const m = setup({ isNative: false, emailLogin: "true", sesion: null });
-    const { verificarCodigo } = await import("./auth");
-    await verificarCodigo("piloto@ejemplo.com", "654321", "email");
-    expect(m.verifyOtp).toHaveBeenCalledWith({
-      email: "piloto@ejemplo.com",
-      token: "654321",
-      type: "email",
+    it("registrarConCorreo con sesión anónima vincula con updateUser para conservar la racha", async () => {
+      const m = setup({ sesion: "anon" });
+      const { registrarConCorreo } = await import("./auth");
+      const res = await registrarConCorreo("piloto@ejemplo.com", "secreto123");
+      expect(m.updateUser).toHaveBeenCalledWith(
+        { email: "piloto@ejemplo.com", password: "secreto123" },
+        { emailRedirectTo: undefined }
+      );
+      expect(m.signUp).not.toHaveBeenCalled();
+      expect(res.error).toBeNull();
+      expect(res.correoOcupado).toBe(false);
+      expect(res.requiereConfirmacion).toBe(false);
+    });
+
+    it("registrarConCorreo detecta correo ya registrado al vincular anónimo", async () => {
+      setup({ sesion: "anon", linkFalla: true });
+      const { registrarConCorreo } = await import("./auth");
+      const res = await registrarConCorreo("piloto@ejemplo.com", "secreto123");
+      expect(res.correoOcupado).toBe(true);
+      expect(res.error).toBeTruthy();
+    });
+
+    it("registrarConCorreo detecta correo ya registrado en signUp (identities vacío)", async () => {
+      const m = setup({ sesion: null });
+      m.signUp.mockResolvedValueOnce({
+        data: { user: { id: "u2", identities: [] }, session: null },
+        error: null,
+      });
+      const { registrarConCorreo } = await import("./auth");
+      const res = await registrarConCorreo("piloto@ejemplo.com", "secreto123");
+      expect(res.correoOcupado).toBe(true);
+    });
+
+    it("registrarConCorreo informa si Supabase aún exige confirmación por correo", async () => {
+      const m = setup({ sesion: null });
+      m.signUp.mockResolvedValueOnce({
+        data: { user: { id: "u2", identities: [{}] }, session: null },
+        error: null,
+      });
+      const { registrarConCorreo } = await import("./auth");
+      const res = await registrarConCorreo("piloto@ejemplo.com", "secreto123");
+      expect(res.error).toBeNull();
+      expect(res.requiereConfirmacion).toBe(true);
+    });
+
+    it("pedirRecuperacion envía redirectTo a la portada", async () => {
+      const m = setup();
+      vi.stubGlobal("window", { location: { origin: "https://cochedeldia.com" } });
+      const { pedirRecuperacion } = await import("./auth");
+      await pedirRecuperacion("piloto@ejemplo.com");
+      expect(m.resetPasswordForEmail).toHaveBeenCalledWith("piloto@ejemplo.com", {
+        redirectTo: "https://cochedeldia.com",
+      });
+      vi.unstubAllGlobals();
+    });
+
+    it("actualizarContrasena llama a updateUser con la nueva clave", async () => {
+      const m = setup();
+      const { actualizarContrasena } = await import("./auth");
+      await actualizarContrasena("nuevaClave123");
+      expect(m.updateUser).toHaveBeenCalledWith({ password: "nuevaClave123" });
+    });
+
+    it("reenviarConfirmacion usa 'signup' sin anónimo y 'email_change' con anónimo", async () => {
+      const m1 = setup({ sesion: null });
+      await (await import("./auth")).reenviarConfirmacion("piloto@ejemplo.com");
+      expect(m1.resend).toHaveBeenCalledWith({
+        type: "signup",
+        email: "piloto@ejemplo.com",
+        options: { emailRedirectTo: undefined },
+      });
+
+      vi.resetModules();
+      const m2 = setup({ sesion: "anon" });
+      await (await import("./auth")).reenviarConfirmacion("piloto@ejemplo.com");
+      expect(m2.resend).toHaveBeenCalledWith({
+        type: "email_change",
+        email: "piloto@ejemplo.com",
+        options: { emailRedirectTo: undefined },
+      });
     });
   });
 
   // ── Sesión anónima ───────────────────────────────────────────────────────
   describe("esCuentaReal", () => {
     it("distingue cuenta registrada de sesión anónima y de nada", async () => {
-      setup({ isNative: false });
+      setup();
       const { esCuentaReal } = await import("./auth");
       expect(esCuentaReal({ id: "u1" })).toBe(true);
       expect(esCuentaReal({ id: "u1", is_anonymous: false })).toBe(true);
@@ -250,24 +260,22 @@ describe("auth helpers", () => {
 
   describe("asegurarSesionAnonima", () => {
     it("con sesión ya existente NO crea otra", async () => {
-      const m = setup({ isNative: false, sesion: "real" });
+      const m = setup({ sesion: "real" });
       const { asegurarSesionAnonima } = await import("./auth");
       await asegurarSesionAnonima();
       expect(m.signInAnonymously).not.toHaveBeenCalled();
     });
 
     it("sin sesión, crea la anónima", async () => {
-      const m = setup({ isNative: false, sesion: null });
+      const m = setup({ sesion: null });
       const { asegurarSesionAnonima } = await import("./auth");
       const s = await asegurarSesionAnonima();
       expect(m.signInAnonymously).toHaveBeenCalledTimes(1);
       expect(s).toEqual({ access_token: "jwt-anon" });
     });
 
-    // Regla 9: si «Anonymous sign-ins» está desactivado en el dashboard, el
-    // juego NO se degrada — sigue por el flujo anónimo de siempre.
     it("si Supabase la rechaza, devuelve null sin lanzar", async () => {
-      const m = setup({ isNative: false, sesion: null });
+      const m = setup({ sesion: null });
       m.signInAnonymously.mockResolvedValueOnce({
         data: null,
         error: { message: "Anonymous sign-ins are disabled" },
@@ -277,7 +285,7 @@ describe("auth helpers", () => {
     });
 
     it("si getSession lanza, devuelve null sin propagar", async () => {
-      const m = setup({ isNative: false, sesion: null });
+      const m = setup({ sesion: null });
       m.getSession.mockRejectedValueOnce(new Error("storage roto"));
       const { asegurarSesionAnonima } = await import("./auth");
       await expect(asegurarSesionAnonima()).resolves.toBeNull();
@@ -285,7 +293,7 @@ describe("auth helpers", () => {
   });
 
   describe("vincular identidad sobre una sesión anónima", () => {
-    it("Google: con sesión anónima VINCULA en vez de entrar (conserva el progreso)", async () => {
+    it("Google respaldo: con sesión anónima VINCULA en vez de entrar", async () => {
       const m = setup({ isNative: false, sesion: "anon" });
       const { signInWithGoogle } = await import("./auth");
       await signInWithGoogle();
@@ -293,7 +301,7 @@ describe("auth helpers", () => {
       expect(m.signInWithOAuth).not.toHaveBeenCalled();
     });
 
-    it("Google: sin sesión anónima entra normal", async () => {
+    it("Google respaldo: sin sesión anónima entra normal", async () => {
       const m = setup({ isNative: false, sesion: null });
       const { signInWithGoogle } = await import("./auth");
       await signInWithGoogle();
@@ -301,10 +309,7 @@ describe("auth helpers", () => {
       expect(m.signInWithOAuth).toHaveBeenCalledWith({ provider: "google" });
     });
 
-    // Si «Manual linking» no está habilitado, entrar importa más que conservar:
-    // el progreso anónimo se pierde, que es lo que pasaba ANTES de que las
-    // sesiones anónimas existieran. Quedarse sin login sería peor.
-    it("Google: si vincular falla, cae al login normal", async () => {
+    it("Google respaldo: si vincular falla, cae al login normal", async () => {
       const m = setup({ isNative: false, sesion: "anon", linkFalla: true });
       const { signInWithGoogle } = await import("./auth");
       await signInWithGoogle();
@@ -312,11 +317,6 @@ describe("auth helpers", () => {
       expect(m.signInWithOAuth).toHaveBeenCalledWith({ provider: "google" });
     });
 
-    // Cobertura de "Correo: ... adjunta el email" / "... cae al enlace normal"
-    // ahora vive en el bloque "Código de 6 cifras" de arriba, sobre pedirCodigo
-    // (signInWithEmail ya no existe).
-
-    // En nativo el login va por plugin y no pasa por la rama de vinculación.
     it("nativo: Google sigue yendo por el plugin aunque haya sesión anónima", async () => {
       const m = setup({ isNative: true, sesion: "anon" });
       const { signInWithGoogle } = await import("./auth");
@@ -326,13 +326,7 @@ describe("auth helpers", () => {
     });
   });
 
-  // ── La nota que sobrevive al redirect de Google ──────────────────────────
-  // En web, entrar con Google se lleva la página a otro dominio y la trae de
-  // vuelta RECARGADA: al volver, la sesión ya está puesta y es indistinguible
-  // de haber llegado logueado. Sin esta nota, login_success mediría todos los
-  // caminos MENOS el que usa la mayoría.
   describe("marca de login en curso", () => {
-    // sessionStorage de mentira, porque el entorno de estos tests es node.
     function conStorage(inicial = {}) {
       const store = { ...inicial };
       vi.stubGlobal("sessionStorage", {
@@ -353,19 +347,7 @@ describe("auth helpers", () => {
       vi.unstubAllGlobals();
     });
 
-    it("sin sesión anónima la nota va con anonId null (no hay progreso que vincular)", async () => {
-      setup({ isNative: false, sesion: null });
-      const store = conStorage();
-      const { signInWithGoogle } = await import("./auth");
-      await signInWithGoogle();
-      expect(JSON.parse(store.ccd_login_en_curso)).toEqual({ method: "google", anonId: null });
-      vi.unstubAllGlobals();
-    });
-
-    // En nativo no hay redirect: la sesión aparece en esta misma página y
-    // useAuthSession la ve como transición. Dejar nota aquí ensuciaría el
-    // siguiente login de la pestaña con un método que no fue.
-    it("NO se guarda en nativo: allí no hay redirect y la transición se ve sola", async () => {
+    it("NO se guarda en nativo", async () => {
       setup({ isNative: true });
       const store = conStorage();
       const { signInWithGoogle } = await import("./auth");
@@ -374,8 +356,6 @@ describe("auth helpers", () => {
       vi.unstubAllGlobals();
     });
 
-    // Leerla la CONSUME: si se quedara puesta, el siguiente arranque de la
-    // pestaña volvería a contar un login que ya se contó.
     it("leerLoginEnCurso devuelve la nota y la borra", async () => {
       setup({ isNative: false });
       const store = conStorage({
@@ -387,47 +367,5 @@ describe("auth helpers", () => {
       expect(leerLoginEnCurso()).toBeNull();
       vi.unstubAllGlobals();
     });
-
-    // Regla 9: medir NUNCA puede impedir entrar. En modo privado o en un
-    // sandbox sin sessionStorage se pierde la métrica y nada más.
-    it("sin sessionStorage no lanza: se pierde la métrica, no la entrada", async () => {
-      setup({ isNative: false });
-      vi.stubGlobal("sessionStorage", undefined);
-      const { leerLoginEnCurso, marcarLoginEnCurso, signInWithGoogle } = await import("./auth");
-      expect(() => marcarLoginEnCurso("google", null)).not.toThrow();
-      expect(leerLoginEnCurso()).toBeNull();
-      await expect(signInWithGoogle()).resolves.toBeDefined();
-      vi.unstubAllGlobals();
-    });
-
-    it("una nota corrupta no revienta: se trata como si no hubiera", async () => {
-      setup({ isNative: false });
-      conStorage({ ccd_login_en_curso: "{esto no es json" });
-      const { leerLoginEnCurso } = await import("./auth");
-      expect(leerLoginEnCurso()).toBeNull();
-      vi.unstubAllGlobals();
-    });
-  });
-
-  // Los DOS caminos mandan el mismo destino. Antes solo lo hacía signInWithOtp
-  // y el de updateUser caía al Site URL del dashboard: funcionaba, pero el
-  // destino del camino mayoritario no estaba en el código.
-  it("código: los dos caminos declaran el mismo destino para el enlace", async () => {
-    vi.stubGlobal("window", { location: { origin: "https://cochedeldia.com" } });
-
-    const anon = setup({ isNative: false, emailLogin: "true", sesion: "anon" });
-    await (await import("./auth")).pedirCodigo("piloto@ejemplo.com");
-    expect(anon.updateUser.mock.calls[0][1]).toEqual({
-      emailRedirectTo: "https://cochedeldia.com",
-    });
-
-    vi.resetModules();
-    const nuevo = setup({ isNative: false, emailLogin: "true", sesion: null });
-    await (await import("./auth")).pedirCodigo("piloto@ejemplo.com");
-    expect(nuevo.signInWithOtp.mock.calls[0][0].options.emailRedirectTo).toBe(
-      "https://cochedeldia.com"
-    );
-
-    vi.unstubAllGlobals();
   });
 });

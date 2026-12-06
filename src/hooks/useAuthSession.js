@@ -37,6 +37,9 @@ export function useAuthSession() {
   // esto solo en la carga o el instante en que la sesión NACIÓ. Esa diferencia
   // es justo la que separa ofrecer la firma de volver a ser un peaje.
   const [recienEntrado, setRecienEntrado] = useState(false);
+  // Se activa cuando el usuario vuelve desde un enlace de «Olvidé mi contraseña»
+  // (evento PASSWORD_RECOVERY de Supabase) para pedirle su nueva contraseña.
+  const [recuperandoClave, setRecuperandoClave] = useState(false);
 
   // Gate de re-sincronización: onAuthStateChange dispara TOKEN_REFRESHED
   // cada vez que el browser recupera el foco de la pestaña, con un user
@@ -168,7 +171,10 @@ export function useAuthSession() {
       syncUser(session);
     });
 
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") {
+        setRecuperandoClave(true);
+      }
       syncUser(session);
     });
 
@@ -199,6 +205,8 @@ export function useAuthSession() {
     setRank,
     recienEntrado,
     setRecienEntrado,
+    recuperandoClave,
+    setRecuperandoClave,
     resetAuth,
   };
 }

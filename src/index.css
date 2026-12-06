@@ -5414,6 +5414,30 @@ button.grupo-fila .grupo-fila-texto { flex: 1 1 auto; }
 }
 .dlg-google:active { transform: translateY(1px); }
 .dlg-google:disabled { opacity: .6; }
+.dlg-google-caja {
+  display: flex; flex-direction: column; gap: 10px;
+  padding: 10px; border: 1px solid var(--line); border-radius: var(--radio-boton);
+  background: var(--surface2);
+}
+.dlg-google-gis { display: flex; justify-content: center; width: 100%; min-height: 44px; }
+.dlg-clave-wrap { position: relative; display: flex; align-items: center; }
+.dlg-clave-wrap .dlg-input { padding-right: 80px; }
+.dlg-clave-ver {
+  position: absolute; right: 6px; height: 38px; padding: 0 10px;
+  border: 0; border-radius: var(--radio-sello); background: none; cursor: pointer;
+  font-family: var(--font-body); font-weight: 600; font-size: var(--t-nota); color: var(--cdd-muted);
+}
+.dlg-opciones { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.dlg-check {
+  display: inline-flex; align-items: center; gap: 8px; min-height: 44px; cursor: pointer;
+  font-family: var(--font-body); font-size: var(--t-ui); color: var(--cdd-text); user-select: none;
+}
+.dlg-check input { width: 18px; height: 18px; margin: 0; accent-color: var(--cdd-text); cursor: pointer; }
+.dlg-privacidad { margin: 0; font-family: var(--font-body); font-size: var(--t-nota); line-height: 1.45; color: var(--cdd-muted); }
+.dlg-privacidad a {
+  color: var(--cdd-text); text-decoration: underline; text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
 .dlg-o { display: flex; align-items: center; gap: 12px; margin: 2px 0; }
 .dlg-o i { flex: 1; height: 1px; background: var(--line); }
 .dlg-o span { font-family: var(--font-body); font-size: var(--t-nota); color: var(--cdd-muted); }

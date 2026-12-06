@@ -64,6 +64,8 @@ export default function App() {
     setRank,
     recienEntrado,
     setRecienEntrado,
+    recuperandoClave,
+    setRecuperandoClave,
     resetAuth,
   } = useAuthSession();
   // Overlays globales: modal activo + mapa de modales lazy ya montados.
@@ -214,11 +216,18 @@ export default function App() {
 
   // Al iniciar sesión, cerramos el modal de login y volvemos al juego. En web
   // el redirect de signInWithOAuth lo hacía implícito (recarga de página); en
-  // la app el login NATIVO vuelve a la misma vista con la sesión ya creada,
-  // así que el modal hay que cerrarlo aquí al detectar el usuario.
+  // la app el login NATIVO o GIS vuelve a la misma vista con la sesión ya creada,
+  // así que el modal hay que cerrarlo aquí al detectar el usuario — salvo si
+  // estamos en medio de una recuperación de contraseña (PASSWORD_RECOVERY).
   useEffect(() => {
-    if (user && activeModal === "login") closeModal();
-  }, [user, activeModal, closeModal]);
+    if (user && activeModal === "login" && !recuperandoClave) closeModal();
+  }, [user, activeModal, recuperandoClave, closeModal]);
+
+  // Vuelta desde el enlace de «Olvidé mi contraseña»: abrimos el diálogo en
+  // modo nueva contraseña para que el jugador la guarde antes de seguir.
+  useEffect(() => {
+    if (recuperandoClave) setActiveModal("login");
+  }, [recuperandoClave, setActiveModal]);
 
   // (El recordatorio local se reprograma más abajo, justo después de useGame:
   // necesita saber si la partida de hoy está cerrada y `status` se declara
@@ -673,9 +682,11 @@ export default function App() {
         onClose={(res) => {
           if (!res?.exito) track("login_dismiss", { surface: loginSurface });
           setAvisoLogin(null);
+          setRecuperandoClave(false);
           closeModal();
         }}
         aviso={avisoLogin}
+        recuperandoClave={recuperandoClave}
         // Solo intentamos linkIdentity si el anónimo tiene racha real (> 0):
         // sin racha que proteger, entrar directo por signInWithOAuth evita el
         // doble login con Google a cualquier jugador que ya tenga cuenta.

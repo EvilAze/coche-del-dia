@@ -1,66 +1,39 @@
 // src/components/LoginModal.jsx
-// La puerta de entrada. Dos caminos y dos pasos.
+// La puerta de entrada.
 //
-// JERARQUÍA: Google primero y con peso (un solo toque, y es lo que usa la
-// mayoría), el correo debajo tras un filete. No al revés: ofrecer primero el
-// camino de dos pasos sería empujar al jugador al más lento.
-//
-// POR QUÉ UN CÓDIGO Y NO UN ENLACE. El enlace obligaba a salir de la pantalla e
-// ir a la bandeja de correo, que es donde se desangran los embudos en móvil, y
-// en la app no se podía ofrecer siquiera: la sesión habría nacido en el
-// navegador del sistema, fuera del WebView. Un código de seis cifras se teclea
-// donde estás. Es además el gesto que todo el mundo reconoce de su banco y de
-// WhatsApp, así que no hay nada que aprender.
-//
-// POR QUÉ NO CONTRASEÑA. Con confirmación de correo, darse de alta con
-// contraseña son cinco pasos (correo, inventar contraseña, ir a la bandeja,
-// confirmar, volver): el viaje del código MÁS inventar algo que recordar. Solo
-// compensaría en el segundo login, que en un juego diario con sesión
-// persistente prácticamente no ocurre. Y deja cola para siempre: recuperación,
-// fuerza mínima, contraseñas filtradas, soporte.
-//
-// El correo se pinta SOLO si `emailLoginDisponible()` (ver lib/auth.js): el
-// email integrado de Supabase va limitado a 2 correos/hora en todo el proyecto,
-// así que la opción está apagada hasta que haya SMTP propio.
+// JERARQUÍA: correo y contraseña primero (registro estándar con pestañas
+// Entrar / Crear cuenta, casilla «Recordarme» y entrada inmediata sin código de
+// 6 cifras). Debajo, en un recuadro secundario y discreto, «Entrar con Google»
+// — en web mediante Google Identity Services (idToken directo, sin redirect a
+// *.supabase.co) con respaldo a OAuth si GIS no carga, y en Android mediante el
+// selector nativo.
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
 import {
   signInWithGoogle,
-  pedirCodigo,
-  verificarCodigo,
-  emailLoginDisponible,
+  signInWithGoogleIdToken,
+  entrarConCorreo,
+  registrarConCorreo,
+  reenviarConfirmacion,
+  pedirRecuperacion,
+  actualizarContrasena,
+  getRecordarSesion,
+  setRecordarSesion,
 } from "../lib/auth";
+import {
+  googleWebDirectoDisponible,
+  montarBotonGoogleWeb,
+} from "../lib/googleWebAuth";
 import { track } from "../lib/analytics";
 import { useToast } from "./Toast";
+import { Segmentado } from "./Ajustes";
 import ModalShell from "./ModalShell";
 import CloseButton from "./CloseButton";
 
-// Validación deliberadamente laxa: "algo@algo.algo". La de verdad la hace el
-// servidor al enviar, y un regex estricto de RFC rechaza correos válidos raros.
+// Validación deliberadamente laxa: "algo@algo.algo".
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-// Longitud del código. Lo decide Supabase en Auth → Email OTP Length, no
-// nosotros, y admite de 6 a 10. Por eso aquí NO hay una longitud exacta: hay un
-// MÍNIMO para saber cuándo tiene sentido intentarlo y un TECHO para el campo.
-//
-// La versión anterior truncaba a 6 exactas, y eso ató el cliente a un número
-// que vive en un panel de control ajeno: con el proyecto en 8, el campo mandaba
-// las seis primeras de ocho y el código no validaba JAMÁS. El jugador veía «no
-// vale» para siempre haciéndolo todo bien, y ningún test podía enterarse porque
-// el valor no está en el repositorio.
-const CIFRAS_MIN = 6;
-const CIFRAS_MAX = 10;
-
-// Espera antes de verificar sola. Se verifica al DEJAR DE TECLEAR y no al
-// llegar a la cifra N, que es lo que estaba atado a la longitud: así funciona
-// igual con 6 que con 8 que con 10, sin que el cliente tenga que saber cuál es.
-const MS_AUTOVERIFICAR = 600;
-
-// Espera antes de poder pedir otro código. Sesenta segundos y no treinta porque
-// un correo puede tardar: un botón disponible antes de que llegue el primero
-// invita a pedir un segundo, y el segundo INVALIDA al primero — el jugador
-// acabaría escribiendo un código recién caducado por culpa nuestra.
+const CLAVE_MIN = 6;
 const SEGUNDOS_REENVIO = 60;
 
 function GoogleGlyph() {
@@ -74,349 +47,320 @@ function GoogleGlyph() {
   );
 }
 
-// `aviso`: null en el caso normal; "identidad-ocupada" cuando la vinculación
-// falló porque esa cuenta de Google ya es de otro usuario; cualquier otra
-// cadena para un fallo genérico de OAuth. Lo decide App.jsx leyendo la URL de
-// retorno (lib/authCallback.js).
-// `vincularAnonimo`: si false, entramos directo con signInWithOAuth sin pasar
-// por linkIdentity — evita un doble login innecesario a cuentas ya existentes
-// cuando la sesión anónima no tiene racha que conservar.
+function esErrorRateLimit(error) {
+  return error?.status === 429 || /rate limit|too many/i.test(error?.message || "");
+}
+
+function esErrorCredenciales(error) {
+  const msg = `${error?.code ?? ""} ${error?.message ?? ""}`.toLowerCase();
+  return msg.includes("invalid login") || msg.includes("invalid_credentials");
+}
+
+function esTemaOscuro() {
+  if (typeof document === "undefined") return false;
+  return document.documentElement.classList.contains("dark");
+}
+
 export default function LoginModal({
   open,
   onClose,
   aviso = null,
   vincularAnonimo = true,
+  recuperandoClave = false,
 }) {
-  const { t } = useT();
+  const { t, locale } = useT();
   const toast = useToast();
-  const conEmail = emailLoginDisponible();
 
-  const [paso, setPaso] = useState("correo");
+  // "entrar" | "registro" | "recuperar" | "nueva-clave"
+  const [vista, setVista] = useState(recuperandoClave ? "nueva-clave" : "entrar");
   const [email, setEmail] = useState("");
-  const [codigo, setCodigo] = useState("");
-  // El tipo de token que devolvió pedirCodigo. Se ARRASTRA hasta la
-  // verificación en vez de recalcularlo: ver el porqué en lib/auth.js.
-  const [tipoOtp, setTipoOtp] = useState(null);
-  // El correo tecleado ya tiene cuenta, así que entrar descartará el progreso
-  // anónimo de este dispositivo. Se avisa en el paso del código —cuando aún se
-  // puede cambiar de correo sin gastarlo— porque este es el mismo caso que con
-  // Google enseña `loginLinkTakenBody`, y por correo se resolvía en silencio.
-  const [correoOcupado, setCorreoOcupado] = useState(false);
+  const [password, setPassword] = useState("");
+  const [verClave, setVerClave] = useState(false);
+  const [recordar, setRecordar] = useState(() => getRecordarSesion());
   const [enviando, setEnviando] = useState(false);
-  const [verificando, setVerificando] = useState(false);
-  // "codeRejected" | "codeNetwork" | null. DOS y no tres: el servidor rechazó
-  // el código, o ni siquiera pudimos preguntárselo. Llegó a haber un tercero
-  // —«caducado», aparte de «incorrecto»— y hubo que quitarlo: Supabase
-  // responde a los dos casos con la MISMA frase ambigua a propósito
-  // («Token has expired or is invalid»), así que separarlos era adivinar.
-  // Lo que sí sabemos distinguir es no haber podido preguntar: decirle «ese
-  // código no es correcto» a quien se quedó sin cobertura es culparle de algo
-  // que hizo bien (regla 21: degradar no es inventarse el estado).
-  const [errorCodigo, setErrorCodigo] = useState(null);
+  const [errorForm, setErrorForm] = useState(null);
+  const [recuperacionEnviada, setRecuperacionEnviada] = useState(false);
+  const [confirmacionPendiente, setConfirmacionPendiente] = useState(false);
+  const [reenviando, setReenviando] = useState(false);
   const [reenvioEn, setReenvioEn] = useState(0);
 
-  // Doble toque en el botón de Google. En web da igual (redirige y la página se
-  // va), pero en la app el plugin nativo tarda un instante en presentar la hoja
-  // de cuentas — y ahí cabe un segundo toque, que `lib/nativeAuth` detecta y
-  // devuelve como error: un aviso rojo por algo que no has hecho mal.
-  const [entrando, setEntrando] = useState(false);
+  // Doble toque en Google nativo o GIS.
+  const [entrandoGoogle, setEntrandoGoogle] = useState(false);
+  // Si GIS está disponible en web y se montó bien, pintamos su botón oficial
+  // (idToken directo, sin redirect a supabase.co). Si no carga, cae al botón
+  // clásico `.dlg-google`.
+  const [gisActivo, setGisActivo] = useState(false);
+  const gisRef = useRef(null);
+  const recordarRef = useRef(recordar);
+  recordarRef.current = recordar;
 
-  // Al cerrarse, el modal vuelve al paso 1. Sin esto, quien cierra a medias y
-  // reabre se encuentra pidiéndole un código que ya no va a llegar. El correo
-  // SÍ se conserva: no hay ninguna razón para hacérselo teclear otra vez.
+  useEffect(() => {
+    if (recuperandoClave) {
+      setVista("nueva-clave");
+      setPassword("");
+      setErrorForm(null);
+    }
+  }, [recuperandoClave]);
+
+  // Al cerrarse, reinicia errores y contraseña pero conserva el correo escrito.
   useEffect(() => {
     if (open) return;
-    setPaso("correo");
-    setCodigo("");
-    setTipoOtp(null);
-    setCorreoOcupado(false);
-    setErrorCodigo(null);
+    setVista(recuperandoClave ? "nueva-clave" : "entrar");
+    setPassword("");
+    setVerClave(false);
+    setErrorForm(null);
+    setRecuperacionEnviada(false);
+    setConfirmacionPendiente(false);
     setReenvioEn(0);
-  }, [open]);
+  }, [open, recuperandoClave]);
 
-  // Se verifica sola al DEJAR DE TECLEAR, no al llegar a una cifra concreta:
-  // ver el porqué en CIFRAS_MIN. Se queda quieta mientras haya un error en
-  // pantalla para no reintentar en bucle el mismo código ya rechazado — vuelve
-  // a armarse en cuanto el jugador toca una tecla, que es lo que limpia el
-  // error. El botón sigue ahí porque pegar desde el gestor de contraseñas no
-  // siempre dispara los mismos eventos que teclear.
-  useEffect(() => {
-    if (paso !== "codigo" || errorCodigo || verificando) return undefined;
-    if (codigo.length < CIFRAS_MIN) return undefined;
-    const id = setTimeout(() => verificar(codigo), MS_AUTOVERIFICAR);
-    return () => clearTimeout(id);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [codigo, paso, errorCodigo, verificando]);
-
-  // Cuenta atrás del reenvío. Un setTimeout por segundo y no un intervalo: así
-  // el desmontaje lo limpia solo y no hay que acordarse de pararlo.
+  // Cuenta atrás para reenviar el correo de confirmación sin disparar rate limit.
   useEffect(() => {
     if (reenvioEn <= 0) return undefined;
     const id = setTimeout(() => setReenvioEn((s) => s - 1), 1000);
     return () => clearTimeout(id);
   }, [reenvioEn]);
 
+  // Monta el botón de Google Identity Services en web cuando el modal está en
+  // la vista principal (entrar / registro). Si GIS no está disponible o falla
+  // (bloqueador, falta client ID), `gisActivo` se queda en false y se muestra
+  // el botón de respaldo sin ruido.
+  useEffect(() => {
+    const enPrincipal = open && (vista === "entrar" || vista === "registro");
+    if (!enPrincipal || !googleWebDirectoDisponible()) {
+      setGisActivo(false);
+      return undefined;
+    }
+
+    let cancelado = false;
+    const contenedor = gisRef.current;
+    if (!contenedor) return undefined;
+
+    montarBotonGoogleWeb(contenedor, {
+      dark: esTemaOscuro(),
+      locale: locale || "es",
+      onCredential: async (idToken) => {
+        if (cancelado) return;
+        setEntrandoGoogle(true);
+        setErrorForm(null);
+        track("login_method", { method: "google" });
+        try {
+          const { error } =
+            (await signInWithGoogleIdToken(idToken, { recordar: recordarRef.current })) || {};
+          if (error) {
+            toast.push(t("app.loginError"), { type: "error" });
+            return;
+          }
+          onClose?.({ exito: true });
+        } catch {
+          toast.push(t("app.loginError"), { type: "error" });
+        } finally {
+          if (!cancelado) setEntrandoGoogle(false);
+        }
+      },
+    }).then((ok) => {
+      if (!cancelado) setGisActivo(Boolean(ok));
+    });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [open, vista, locale, onClose, t, toast]);
+
+  function cambiarVista(nueva) {
+    setVista(nueva);
+    setErrorForm(null);
+    setRecuperacionEnviada(false);
+    setConfirmacionPendiente(false);
+  }
+
+  function cambiarRecordar(e) {
+    const valor = e.target.checked;
+    setRecordar(valor);
+    setRecordarSesion(valor);
+  }
+
   async function entrarConGoogle(vincular = true) {
-    if (entrando) return;
-    setEntrando(true);
+    if (entrandoGoogle) return;
+    setEntrandoGoogle(true);
+    setErrorForm(null);
     track("login_method", { method: "google" });
-    // En nativo (app) el login va por plugin; si falla (p.ej. falta
-    // VITE_GOOGLE_WEB_CLIENT_ID o el usuario cancela con error), damos
-    // feedback visible en vez de "no pasa nada". En web redirige, y el error
-    // que importa vuelve en la URL — lo recoge lib/authCallback.js.
     try {
-      const { error } = (await signInWithGoogle({ vincular })) || {};
+      const { error } = (await signInWithGoogle({ vincular, recordar })) || {};
       if (error) toast.push(t("app.loginError"), { type: "error" });
     } finally {
-      setEntrando(false);
+      setEntrandoGoogle(false);
     }
   }
 
-  async function enviarCodigo(e) {
+  async function enviarAcceso(e) {
     e?.preventDefault();
     const limpio = email.trim();
     if (!EMAIL_RE.test(limpio)) {
-      toast.push(t("app.emailInvalid"), { type: "error" });
+      setErrorForm("app.emailInvalid");
       return;
     }
+    if (password.length < CLAVE_MIN) {
+      setErrorForm("app.passwordTooShort");
+      return;
+    }
+
     setEnviando(true);
-    // Solo en el PRIMER envío. Este evento mide qué camino elige el jugador, y
-    // reenviar no es volver a elegirlo: contarlo otra vez inflaría los métodos
-    // por encima de las aperturas y el embudo dejaría de cuadrar. El envío en
-    // sí sí se cuenta las veces que ocurra, abajo, con login_code_sent.
-    if (paso === "correo") track("login_method", { method: "email" });
+    setErrorForm(null);
+    setConfirmacionPendiente(false);
+    track("login_method", { method: "email", mode: vista });
+
     try {
-      const { error, tipo, correoOcupado: ocupado } = await pedirCodigo(limpio);
-      if (error) {
-        // El error más probable en producción es el rate limit del proveedor de
-        // correo. Merece su propio mensaje: «inténtalo de nuevo» no le dice al
-        // jugador que lo que tiene que hacer es ESPERAR.
-        const esRate =
-          error.status === 429 || /rate limit|too many/i.test(error.message || "");
-        toast.push(esRate ? t("app.emailRateLimited") : t("app.emailError"), { type: "error" });
+      if (vista === "registro") {
+        const { error, correoOcupado, requiereConfirmacion } = await registrarConCorreo(
+          limpio,
+          password,
+          { recordar }
+        );
+        if (correoOcupado) {
+          setErrorForm("app.registerEmailTaken");
+          return;
+        }
+        if (error) {
+          setErrorForm(esErrorRateLimit(error) ? "app.emailRateLimited" : "app.registerError");
+          return;
+        }
+        if (requiereConfirmacion) {
+          setConfirmacionPendiente(true);
+          setReenvioEn(SEGUNDOS_REENVIO);
+          return;
+        }
+        onClose?.({ exito: true });
         return;
       }
-      setTipoOtp(tipo);
-      setCorreoOcupado(Boolean(ocupado));
-      setCodigo("");
-      setErrorCodigo(null);
-      setPaso("codigo");
-      setReenvioEn(SEGUNDOS_REENVIO);
-      track("login_code_sent", { vinculando: tipo === "email_change" });
+
+      const { error } = (await entrarConCorreo(limpio, password, { recordar })) || {};
+      if (error) {
+        if (esErrorRateLimit(error)) {
+          setErrorForm("app.emailRateLimited");
+        } else if (esErrorCredenciales(error)) {
+          setErrorForm("app.loginInvalidCredentials");
+        } else {
+          setErrorForm("app.loginError");
+        }
+        return;
+      }
+      onClose?.({ exito: true });
     } catch {
-      toast.push(t("app.emailError"), { type: "error" });
+      setErrorForm("app.loginNetworkError");
     } finally {
       setEnviando(false);
     }
   }
 
-  async function verificar(valor) {
-    const cifras = valor ?? codigo;
-    if (verificando || cifras.length < CIFRAS_MIN) return;
-    setVerificando(true);
+  async function reenviarCorreoConfirmacion() {
+    if (reenviando || reenvioEn > 0) return;
+    setReenviando(true);
     try {
-      const { error } = (await verificarCodigo(email.trim(), cifras, tipoOtp)) || {};
+      const { error } = (await reenviarConfirmacion(email.trim())) || {};
       if (error) {
-        // UN SOLO MENSAJE, y no dos, porque no tenemos el dato para dos.
-        // Supabase responde «Token has expired or is invalid» — ambiguo A
-        // PROPÓSITO, para no chivar cuál de las dos cosas es. Buscar /expired/
-        // ahí dentro acierta SIEMPRE, así que la versión anterior le decía
-        // «ha caducado» a todo el mundo, incluido a quien simplemente se había
-        // equivocado de cifra. Inventarse cuál de los dos fue es exactamente lo
-        // que la regla 21 llama inventarse el estado.
-        setErrorCodigo("codeRejected");
-        // El campo NO se vacía: si fue un dedazo, lo que hay escrito es casi
-        // todo bueno, y borrárselo obliga a reteclear ocho cifras por una.
-        track("login_verified", { result: "rejected" });
+        toast.push(
+          esErrorRateLimit(error) ? t("app.emailRateLimited") : t("app.registerConfirmResendError"),
+          { type: "error" }
+        );
         return;
       }
-      track("login_verified", { result: "ok" });
-      // La sesión ya existe. Quien se entera es onAuthStateChange
-      // (useAuthSession); aquí solo hay que quitarse de en medio.
-      //
-      // Con bandera: este cierre es un ÉXITO, no un abandono. Sin ella, cada
-      // registro conseguido se contaría también como `login_dismiss`.
-      onClose?.({ exito: true });
+      setReenvioEn(SEGUNDOS_REENVIO);
+      toast.push(t("app.registerConfirmResent"), { type: "success" });
     } catch {
-      // Aquí NO se ha rechazado el código: no hemos llegado a preguntarlo. El
-      // campo se conserva —lo tecleado sigue siendo válido— y el mensaje habla
-      // de la conexión, no del jugador.
-      setErrorCodigo("codeNetwork");
-      track("login_verified", { result: "error" });
+      toast.push(t("app.loginNetworkError"), { type: "error" });
     } finally {
-      setVerificando(false);
+      setReenviando(false);
     }
   }
 
-  // Solo cifras y como mucho seis. Se verifica sola al llegar a la sexta —el
-  // botón sigue ahí porque pegar desde el gestor de contraseñas no siempre
-  // dispara los mismos eventos que teclear.
-  function cambiarCodigo(e) {
-    setCodigo(e.target.value.replace(/\D/g, "").slice(0, CIFRAS_MAX));
-    if (errorCodigo) setErrorCodigo(null);
+  async function enviarRecuperacion(e) {
+    e?.preventDefault();
+    const limpio = email.trim();
+    if (!EMAIL_RE.test(limpio)) {
+      setErrorForm("app.emailInvalid");
+      return;
+    }
+    setEnviando(true);
+    setErrorForm(null);
+    try {
+      const { error } = (await pedirRecuperacion(limpio)) || {};
+      if (error) {
+        setErrorForm(esErrorRateLimit(error) ? "app.emailRateLimited" : "app.resetError");
+        return;
+      }
+      setRecuperacionEnviada(true);
+    } catch {
+      setErrorForm("app.loginNetworkError");
+    } finally {
+      setEnviando(false);
+    }
   }
+
+  async function guardarNuevaClave(e) {
+    e?.preventDefault();
+    if (password.length < CLAVE_MIN) {
+      setErrorForm("app.passwordTooShort");
+      return;
+    }
+    setEnviando(true);
+    setErrorForm(null);
+    try {
+      const { error } = (await actualizarContrasena(password)) || {};
+      if (error) {
+        setErrorForm("app.newPasswordError");
+        return;
+      }
+      toast.push(t("app.newPasswordSaved"), { type: "success" });
+      onClose?.({ exito: true });
+    } catch {
+      setErrorForm("app.loginNetworkError");
+    } finally {
+      setEnviando(false);
+    }
+  }
+
+  const titulo =
+    vista === "registro"
+      ? t("app.registerTab")
+      : vista === "recuperar"
+        ? t("app.resetTitle")
+        : vista === "nueva-clave"
+          ? t("app.newPasswordTitle")
+          : t("app.loginModalTitle");
 
   return (
     <ModalShell
       open={open}
       onClose={onClose}
-      label={t("app.loginModalTitle")}
+      label={titulo}
       backdropClassName="modal-scrim fixed inset-0 z-dialogo flex items-center justify-center p-4"
       panelClassName="modal-panel-flat relative w-full max-w-sm max-h-full overflow-y-auto overscroll-contain"
     >
-      {/* Un diálogo de DECISIÓN (regla 24): tarjeta centrada en las dos
-          plataformas, con el texto alineado a la izquierda — el centrado en
-          bloque de antes es lo que convierte cualquier formulario en un cartel. */}
       <div className="dlg">
-      {paso === "codigo" ? (
-        <>
-          <div className="dlg-cab">
-            <h2 className="dlg-titulo">{t("app.codeTitle")}</h2>
-            <CloseButton onClick={onClose} />
-          </div>
-          <p className="dlg-texto">{t("app.codeBody", { email: email.trim() })}</p>
+        <div className="dlg-cab">
+          <h2 className="dlg-titulo">{titulo}</h2>
+          <CloseButton onClick={onClose} />
+        </div>
 
-          {/* Mismo filete discontinuo que el aviso de Google: es el mismo hecho
-              contado en el otro camino, y merece la misma cara. */}
-          {correoOcupado && (
-            <p className="dlg-aviso">{t("app.codeEmailTakenBody")}</p>
-          )}
-
-          <div className="dlg-campo">
-            <label htmlFor="login-codigo" className="dlg-etiqueta">
-              {t("app.codeLabel")}
-            </label>
-            <input
-              id="login-codigo"
-              type="text"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              // El teclado del sistema aparece aquí, dentro de un role="dialog".
-              // lib/teclado.js ignora a propósito los campos de un diálogo: la
-              // hoja se ajusta sola y el pliego de detrás no tiene que
-              // recomponerse (ver su cabecera).
-              autoCapitalize="off"
-              autoCorrect="off"
-              spellCheck={false}
-              enterKeyHint="go"
-              maxLength={CIFRAS_MAX}
-              className="dlg-input dlg-codigo"
-              placeholder={t("app.codePlaceholder")}
-              value={codigo}
-              onChange={cambiarCodigo}
-              disabled={verificando}
-              autoFocus
-            />
-            {errorCodigo && (
-              <p className="dlg-error">{t(`app.${errorCodigo}`)}</p>
-            )}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => verificar()}
-            className="pm-btn"
-            disabled={verificando || codigo.length < CIFRAS_MIN}
-          >
-            {verificando ? t("app.codeVerifying") : t("app.codeCta")}
-          </button>
-
-          {/* El correo lleva las dos cosas y el modal solo pedía una. Sin este
-              renglón, quien lo lee en el ordenador teclea seis cifras sin
-              enterarse de que había un botón: el enlace existiría sin que nadie
-              lo usara, que es lo mismo que no tenerlo. */}
-          <p className="dlg-nota">
-            {t("app.codeLinkHint")} {t("app.codeSpamHint")}
-          </p>
-
-          <div className="dlg-pie">
-            {reenvioEn > 0 ? (
-              <span className="dlg-espera">
-                {t("app.codeResendWait", { seconds: reenvioEn })}
-              </span>
+        {vista === "recuperar" ? (
+          <>
+            {recuperacionEnviada ? (
+              <>
+                <p className="dlg-texto">
+                  {t("app.resetSentBody", { email: email.trim() })}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => cambiarVista("entrar")}
+                  className="pm-btn"
+                >
+                  {t("app.backToLogin")}
+                </button>
+              </>
             ) : (
-              <button
-                type="button"
-                onClick={() => enviarCodigo()}
-                className="dlg-enlace"
-                disabled={enviando}
-              >
-                {enviando ? t("app.emailSending") : t("app.codeResend")}
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setPaso("correo");
-                setCodigo("");
-                setCorreoOcupado(false);
-                setErrorCodigo(null);
-                setReenvioEn(0);
-              }}
-              className="dlg-enlace"
-            >
-              {t("app.codeChangeEmail")}
-            </button>
-          </div>
-        </>
-      ) : (
-        <>
-          <div className="dlg-cab">
-            <h2 className="dlg-titulo">{t("app.loginModalTitle")}</h2>
-            <CloseButton onClick={onClose} />
-          </div>
-
-          {/* Vuelta de un intento fallido. Antes de esto, ese caso era una
-              pantalla idéntica a la normal: el jugador volvía de Google sin
-              sesión y sin ninguna explicación, y solo podía volver a pulsar el
-              mismo botón para repetir el mismo fallo. */}
-          {aviso === "identidad-ocupada" ? (
-            <p className="dlg-aviso">{t("app.loginLinkTakenBody")}</p>
-          ) : aviso ? (
-            <p className="dlg-aviso">{t("app.loginFailedBody")}</p>
-          ) : (
-            <p className="dlg-texto">{t("app.loginModalDescription")}</p>
-          )}
-
-          <button
-            // Solo vinculamos si hay progreso anónimo que conservar y no venimos
-            // ya de un rechazo de vinculación: si no, entramos directo con
-            // signInWithOAuth para evitar obligar al jugador a repetir Google.
-            onClick={() => entrarConGoogle(vincularAnonimo && aviso !== "identidad-ocupada")}
-            disabled={entrando}
-            aria-busy={entrando}
-            // Blanco sobre negro es la CHAPA DE MARCA de Google (su logo va sobre
-            // fondo blanco por sus propias directrices), así que ese par se queda
-            // aunque no sea del tema; es el único sitio de la web donde el color
-            // no lo elegimos nosotros. La forma sí es nuestra: el canto de los
-            // botones del sistema y el hundido de 1px al pulsar.
-            className="dlg-google"
-          >
-            <GoogleGlyph />
-            {t("common.continueWithGoogle")}
-          </button>
-
-          {conEmail && (
-            <>
-              {/* Filete con la conjunción centrada: el separador del sistema
-                  prensa, no una línea suelta. */}
-              <div className="dlg-o">
-                <i aria-hidden="true" />
-                <span>{t("app.orSeparator")}</span>
-                <i aria-hidden="true" />
-              </div>
-
-              {/* `type="email"` SE QUEDA —es lo que saca el teclado con la @ a
-                  mano, y eso no tiene nada que ver con validar—, pero la
-                  validación del navegador se apaga. Su globo sale en el idioma
-                  del SISTEMA y no en el que el jugador eligió aquí: un inglés
-                  con el móvil en español lo leería en español, teniendo nosotros
-                  `app.emailInvalid` traducida en los dos justo para esto. Y la
-                  comprobación nativa es además MÁS LAXA que EMAIL_RE (`a@b` la
-                  pasa y aquí no), así que dejarla puesta parte el mismo error en
-                  dos avisos distintos según lo equivocado que esté lo tecleado.
-                  Una sola puerta y un solo mensaje, que encima es el nuestro. */}
-              <form onSubmit={enviarCodigo} noValidate className="dlg-campo">
+              <form onSubmit={enviarRecuperacion} noValidate className="dlg-campo">
+                <p className="dlg-texto">{t("app.resetBody")}</p>
                 <label htmlFor="login-email" className="dlg-etiqueta">
                   {t("app.emailLabel")}
                 </label>
@@ -428,28 +372,257 @@ export default function LoginModal({
                   autoCapitalize="off"
                   autoCorrect="off"
                   spellCheck={false}
-                  enterKeyHint="go"
+                  enterKeyHint="send"
                   className="dlg-input"
                   placeholder={t("app.emailPlaceholder")}
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (errorForm) setErrorForm(null);
+                  }}
                   disabled={enviando}
+                  aria-invalid={errorForm === "app.emailInvalid" ? "true" : undefined}
                 />
+                {errorForm && <p className="dlg-error">{t(errorForm)}</p>}
                 <button type="submit" className="pm-btn" disabled={enviando}>
-                  {enviando ? t("app.emailSending") : t("app.emailCta")}
+                  {enviando ? t("app.emailSending") : t("app.resetCta")}
                 </button>
-                <p className="dlg-nota">{t("app.emailNoPassword")}</p>
+                <div className="dlg-pie">
+                  <button
+                    type="button"
+                    onClick={() => cambiarVista("entrar")}
+                    className="dlg-enlace"
+                  >
+                    {t("app.backToLogin")}
+                  </button>
+                </div>
               </form>
-            </>
-          )}
+            )}
+          </>
+        ) : vista === "nueva-clave" ? (
+          <form onSubmit={guardarNuevaClave} noValidate className="dlg-campo">
+            <p className="dlg-texto">{t("app.newPasswordBody")}</p>
+            <label htmlFor="login-nueva-clave" className="dlg-etiqueta">
+              {t("app.newPasswordLabel")}
+            </label>
+            <div className="dlg-clave-wrap">
+              <input
+                id="login-nueva-clave"
+                type={verClave ? "text" : "password"}
+                autoComplete="new-password"
+                enterKeyHint="done"
+                className="dlg-input"
+                placeholder={t("app.passwordPlaceholder")}
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                  if (errorForm) setErrorForm(null);
+                }}
+                disabled={enviando}
+                aria-invalid={errorForm === "app.passwordTooShort" ? "true" : undefined}
+              />
+              <button
+                type="button"
+                className="dlg-clave-ver"
+                onClick={() => setVerClave((v) => !v)}
+              >
+                {verClave ? t("app.hidePassword") : t("app.showPassword")}
+              </button>
+            </div>
+            {errorForm && <p className="dlg-error">{t(errorForm)}</p>}
+            <button type="submit" className="pm-btn" disabled={enviando}>
+              {enviando ? t("app.savingPassword") : t("app.newPasswordCta")}
+            </button>
+          </form>
+        ) : (
+          <>
+            {aviso === "identidad-ocupada" ? (
+              <p className="dlg-aviso">{t("app.loginLinkTakenBody")}</p>
+            ) : aviso ? (
+              <p className="dlg-aviso">{t("app.loginFailedBody")}</p>
+            ) : (
+              <p className="dlg-texto">{t("app.loginModalDescription")}</p>
+            )}
 
-          {/* (Aquí vivía el selector de idioma, desde que se quitó el popover
-              del header y el anónimo no tenía otro sitio. Hoy lo tiene en el
-              Menú y en el Perfil, también sin cuenta, y en un diálogo que solo
-              debe pedir una decisión —entrar— era una segunda: se retiró en la
-              auditoría del 7-oct.) */}
-        </>
-      )}
+            <Segmentado
+              etiqueta={t("app.authModeAria")}
+              valor={vista}
+              onCambio={cambiarVista}
+              opciones={[
+                ["entrar", t("app.loginTab")],
+                ["registro", t("app.registerTab")],
+              ]}
+            />
+
+            {confirmacionPendiente ? (
+              <div className="dlg-campo">
+                <p className="dlg-aviso">
+                  {t("app.registerConfirmPending", { email: email.trim() })}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => cambiarVista("entrar")}
+                  className="pm-btn"
+                >
+                  {t("app.registerConfirmCta")}
+                </button>
+                <div className="dlg-pie">
+                  {reenvioEn > 0 ? (
+                    <span className="dlg-espera">
+                      {t("app.registerConfirmResendWait", { seconds: reenvioEn })}
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={reenviarCorreoConfirmacion}
+                      className="dlg-enlace"
+                      disabled={reenviando}
+                    >
+                      {reenviando ? t("app.emailSending") : t("app.registerConfirmResend")}
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setConfirmacionPendiente(false);
+                      setReenvioEn(0);
+                    }}
+                    className="dlg-enlace"
+                  >
+                    {t("app.registerConfirmChangeEmail")}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <form onSubmit={enviarAcceso} noValidate className="dlg-campo">
+                <label htmlFor="login-email" className="dlg-etiqueta">
+                  {t("app.emailLabel")}
+                </label>
+                <input
+                  id="login-email"
+                  type="email"
+                  inputMode="email"
+                  autoComplete="email"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
+                  enterKeyHint="next"
+                  className="dlg-input"
+                  placeholder={t("app.emailPlaceholder")}
+                  value={email}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (errorForm) setErrorForm(null);
+                  }}
+                  disabled={enviando}
+                  aria-invalid={errorForm === "app.emailInvalid" ? "true" : undefined}
+                />
+
+                <label htmlFor="login-password" className="dlg-etiqueta">
+                  {t("app.passwordLabel")}
+                </label>
+                <div className="dlg-clave-wrap">
+                  <input
+                    id="login-password"
+                    type={verClave ? "text" : "password"}
+                    autoComplete={vista === "registro" ? "new-password" : "current-password"}
+                    enterKeyHint="go"
+                    className="dlg-input"
+                    placeholder={t("app.passwordPlaceholder")}
+                    value={password}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      if (errorForm) setErrorForm(null);
+                    }}
+                    disabled={enviando}
+                    aria-invalid={errorForm === "app.passwordTooShort" ? "true" : undefined}
+                  />
+                  <button
+                    type="button"
+                    className="dlg-clave-ver"
+                    onClick={() => setVerClave((v) => !v)}
+                  >
+                    {verClave ? t("app.hidePassword") : t("app.showPassword")}
+                  </button>
+                </div>
+
+                {vista === "registro" && (
+                  <p className="dlg-nota">{t("app.passwordHint")}</p>
+                )}
+
+                <div className="dlg-opciones">
+                  <label className="dlg-check">
+                    <input
+                      type="checkbox"
+                      checked={recordar}
+                      onChange={cambiarRecordar}
+                      disabled={enviando}
+                    />
+                    <span>{t("app.rememberMe")}</span>
+                  </label>
+                  {vista === "entrar" && (
+                    <button
+                      type="button"
+                      onClick={() => cambiarVista("recuperar")}
+                      className="dlg-enlace"
+                    >
+                      {t("app.forgotPassword")}
+                    </button>
+                  )}
+                </div>
+
+                {errorForm && <p className="dlg-error">{t(errorForm)}</p>}
+
+                <button type="submit" className="pm-btn" disabled={enviando}>
+                  {enviando
+                    ? vista === "registro"
+                      ? t("app.registering")
+                      : t("app.signingIn")
+                    : vista === "registro"
+                      ? t("app.registerCta")
+                      : t("app.loginCta")}
+                </button>
+              </form>
+            )}
+
+            <div className="dlg-o">
+              <i aria-hidden="true" />
+              <span>{t("app.orSeparator")}</span>
+              <i aria-hidden="true" />
+            </div>
+
+            <div className="dlg-google-caja">
+              {googleWebDirectoDisponible() && (
+                <div
+                  ref={gisRef}
+                  className={gisActivo ? "dlg-google-gis" : "hidden"}
+                  aria-busy={entrandoGoogle}
+                />
+              )}
+              {!gisActivo && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    entrarConGoogle(vincularAnonimo && aviso !== "identidad-ocupada")
+                  }
+                  disabled={entrandoGoogle}
+                  aria-busy={entrandoGoogle}
+                  className="dlg-google"
+                >
+                  <GoogleGlyph />
+                  {t("app.signInWithGoogle")}
+                </button>
+              )}
+            </div>
+
+            <p className="dlg-privacidad">
+              {t("app.loginPrivacyNote")}{" "}
+              <a href="/privacidad" target="_blank" rel="noopener noreferrer">
+                {t("app.footerPrivacy")}
+              </a>
+            </p>
+          </>
+        )}
       </div>
     </ModalShell>
   );

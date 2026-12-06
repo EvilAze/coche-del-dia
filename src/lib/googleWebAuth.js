@@ -3,8 +3,7 @@
 //
 // POR QUÉ EXISTE: con `signInWithOAuth({ provider: "google" })` el navegador
 // pasa por el dominio del proyecto en Supabase (`xxxxx.supabase.co`), y la
-// pantalla de Google enseña ese dominio ajeno en lugar de cochedeldia.com. Eso
-// genera desconfianza justo en el momento de entrar.
+// pantalla de Google enseña ese dominio ajeno en lugar de cochedeldia.com.
 //
 // Con GIS el flujo ocurre directamente con Google (popup / FedCM en
 // accounts.google.com), devuelve un `idToken` JWT y lo canjeamos en Supabase
@@ -18,6 +17,8 @@ const GIS_SRC = "https://accounts.google.com/gsi/client";
 const GIS_TIMEOUT_MS = 5000;
 
 let promesaCarga = null;
+let gisInicializado = false;
+let onCredentialActual = null;
 
 export function getGoogleWebClientId() {
   return (import.meta.env.VITE_GOOGLE_WEB_CLIENT_ID || "").trim();
@@ -92,10 +93,26 @@ export function cargarGoogleGis() {
   return promesaCarga;
 }
 
+function medirAnchoDisponible(contenedor) {
+  let ancho = contenedor.clientWidth;
+  if (!ancho && contenedor.parentElement) {
+    const padre = contenedor.parentElement;
+    let descuento = 0;
+    try {
+      const cs = window.getComputedStyle(padre);
+      descuento = (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0);
+    } catch {
+      descuento = 20;
+    }
+    ancho = (padre.clientWidth || 340) - descuento;
+  }
+  return Math.min(400, Math.max(200, Math.floor(ancho || 320)));
+}
+
 /**
- * Inicializa GIS y pinta el botón oficial de Google dentro de `contenedor`.
- * Devuelve `true` si se montó correctamente o `false` si hubo que caer al
- * respaldo (bloqueador, fallo de red, sin clientId).
+ * Inicializa GIS (una sola vez por sesión de página) y pinta el botón oficial
+ * de Google dentro de `contenedor`. Devuelve `true` si se montó correctamente
+ * o `false` si hubo que caer al respaldo.
  */
 export async function montarBotonGoogleWeb(
   contenedor,
@@ -104,23 +121,25 @@ export async function montarBotonGoogleWeb(
   const clientId = getGoogleWebClientId();
   if (!contenedor || !clientId || Capacitor.isNativePlatform()) return false;
 
+  onCredentialActual = onCredential;
+
   try {
     const gis = await cargarGoogleGis();
-    gis.initialize({
-      client_id: clientId,
-      callback: (response) => {
-        if (response?.credential) onCredential?.(response.credential);
-      },
-      auto_select: false,
-      itp_support: true,
-    });
+    // Google desaconseja llamar a `initialize()` más de una vez: mantenemos
+    // una sola suscripción y actualizamos el callback activo en módulo.
+    if (!gisInicializado) {
+      gis.initialize({
+        client_id: clientId,
+        callback: (response) => {
+          if (response?.credential) onCredentialActual?.(response.credential);
+        },
+        auto_select: false,
+        itp_support: true,
+      });
+      gisInicializado = true;
+    }
 
-    // GIS exige un ancho numérico en px (entre 200 y 400). Medimos el hueco
-    // real del diálogo para que el botón ocupe el mismo ancho que el formulario.
-    const ancho = Math.min(
-      400,
-      Math.max(220, Math.floor(contenedor.clientWidth || 320))
-    );
+    const ancho = medirAnchoDisponible(contenedor);
     contenedor.innerHTML = "";
     gis.renderButton(contenedor, {
       type: "standard",

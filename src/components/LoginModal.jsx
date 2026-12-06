@@ -10,6 +10,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useT } from "../i18n";
+import { useTheme } from "../lib/theme";
 import {
   signInWithGoogle,
   signInWithGoogleIdToken,
@@ -56,11 +57,6 @@ function esErrorCredenciales(error) {
   return msg.includes("invalid login") || msg.includes("invalid_credentials");
 }
 
-function esTemaOscuro() {
-  if (typeof document === "undefined") return false;
-  return document.documentElement.classList.contains("dark");
-}
-
 export default function LoginModal({
   open,
   onClose,
@@ -69,6 +65,7 @@ export default function LoginModal({
   recuperandoClave = false,
 }) {
   const { t, locale } = useT();
+  const { tema } = useTheme();
   const toast = useToast();
 
   // "entrar" | "registro" | "recuperar" | "nueva-clave"
@@ -91,8 +88,12 @@ export default function LoginModal({
   // clásico `.dlg-google`.
   const [gisActivo, setGisActivo] = useState(false);
   const gisRef = useRef(null);
-  const recordarRef = useRef(recordar);
-  recordarRef.current = recordar;
+  // Guardamos callbacks y estado en un ref para que el efecto de GIS NO se
+  // re-ejecute al teclear ni al alternar entre «Entrar» y «Crear cuenta»
+  // (`onClose`, `t` y `toast` cambian de identidad entre renders y destruir el
+  // iframe de Google en cada render rompe el botón).
+  const handlersRef = useRef({ onClose, t, toast, recordar });
+  handlersRef.current = { onClose, t, toast, recordar };
 
   useEffect(() => {
     if (recuperandoClave) {
@@ -121,12 +122,11 @@ export default function LoginModal({
     return () => clearTimeout(id);
   }, [reenvioEn]);
 
-  // Monta el botón de Google Identity Services en web cuando el modal está en
-  // la vista principal (entrar / registro). Si GIS no está disponible o falla
-  // (bloqueador, falta client ID), `gisActivo` se queda en false y se muestra
-  // el botón de respaldo sin ruido.
+  // Monta el botón de Google Identity Services UNA vez mientras el diálogo esté
+  // abierto en su vista principal (`entrar` o `registro`). Alternar de pestaña
+  // mantiene `enPrincipal === true`, así que el botón de Google permanece intacto.
+  const enPrincipal = open && (vista === "entrar" || vista === "registro");
   useEffect(() => {
-    const enPrincipal = open && (vista === "entrar" || vista === "registro");
     if (!enPrincipal || !googleWebDirectoDisponible()) {
       setGisActivo(false);
       return undefined;
@@ -137,23 +137,24 @@ export default function LoginModal({
     if (!contenedor) return undefined;
 
     montarBotonGoogleWeb(contenedor, {
-      dark: esTemaOscuro(),
+      dark: tema === "noche",
       locale: locale || "es",
       onCredential: async (idToken) => {
         if (cancelado) return;
+        const h = handlersRef.current;
         setEntrandoGoogle(true);
         setErrorForm(null);
         track("login_method", { method: "google" });
         try {
           const { error } =
-            (await signInWithGoogleIdToken(idToken, { recordar: recordarRef.current })) || {};
+            (await signInWithGoogleIdToken(idToken, { recordar: h.recordar })) || {};
           if (error) {
-            toast.push(t("app.loginError"), { type: "error" });
+            h.toast.push(h.t("app.loginError"), { type: "error" });
             return;
           }
-          onClose?.({ exito: true });
+          h.onClose?.({ exito: true });
         } catch {
-          toast.push(t("app.loginError"), { type: "error" });
+          h.toast.push(h.t("app.loginError"), { type: "error" });
         } finally {
           if (!cancelado) setEntrandoGoogle(false);
         }
@@ -165,7 +166,7 @@ export default function LoginModal({
     return () => {
       cancelado = true;
     };
-  }, [open, vista, locale, onClose, t, toast]);
+  }, [enPrincipal, locale, tema]);
 
   function cambiarVista(nueva) {
     setVista(nueva);

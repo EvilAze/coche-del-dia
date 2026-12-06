@@ -40,6 +40,7 @@ async function montar({ gisDisponible = false, onClose = vi.fn(), ...props } = {
     montarBotonGoogleWeb,
   }));
   vi.doMock("../lib/analytics", () => ({ track }));
+  vi.doMock("../lib/theme", () => ({ useTheme: () => ({ tema: "noche" }) }));
   vi.doMock("../i18n", () => ({ useT: () => ({ t: (k) => k, locale: "es" }) }));
   vi.doMock("./Toast", () => ({ useToast: () => ({ push }) }));
   vi.doMock("./ModalShell", () => ({
@@ -231,7 +232,7 @@ describe("LoginModal", () => {
     );
   });
 
-  it("cuando GIS está disponible, canjea el idToken directo sin redirect a supabase.co", async () => {
+  it("cuando GIS está disponible, canjea el idToken directo y NO se remonta al cambiar de pestaña", async () => {
     let cb = null;
     montarBotonGoogleWeb.mockImplementation(async (_el, opts) => {
       cb = opts.onCredential;
@@ -239,6 +240,13 @@ describe("LoginModal", () => {
     });
     const { onClose } = await montar({ gisDisponible: true });
     await waitFor(() => expect(montarBotonGoogleWeb).toHaveBeenCalledTimes(1));
+    expect(montarBotonGoogleWeb.mock.calls[0][1].dark).toBe(true);
+
+    // Alternar entre Entrar y Crear cuenta NO debe volver a destruir/montar el iframe de Google.
+    fireEvent.click(screen.getByText("app.registerTab"));
+    fireEvent.click(screen.getByText("app.loginTab"));
+    expect(montarBotonGoogleWeb).toHaveBeenCalledTimes(1);
+
     await cb("google-id-token-xyz");
     expect(signInWithGoogleIdToken).toHaveBeenCalledWith("google-id-token-xyz", {
       recordar: true,

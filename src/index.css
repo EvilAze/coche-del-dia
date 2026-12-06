@@ -5419,7 +5419,9 @@ button.grupo-fila .grupo-fila-texto { flex: 1 1 auto; }
   padding: 10px; border: 1px solid var(--line); border-radius: var(--radio-boton);
   background: var(--surface2);
 }
-.dlg-google-gis { display: flex; justify-content: center; width: 100%; min-height: 44px; }
+/* `color-scheme: light` evita que Chromium pinte un rectángulo blanco opaco
+   detrás de las esquinas del iframe de Google cuando <html> está en dark. */
+.dlg-google-gis { color-scheme: light; display: flex; justify-content: center; width: 100%; min-height: 44px; }
 .dlg-clave-wrap { position: relative; display: flex; align-items: center; }
 .dlg-clave-wrap .dlg-input { padding-right: 80px; }
 .dlg-clave-ver {

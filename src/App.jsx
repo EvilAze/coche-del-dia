@@ -687,6 +687,16 @@ export default function App() {
         }}
         aviso={avisoLogin}
         recuperandoClave={recuperandoClave}
+        // Si el jugador viene de un CTA de conversión («Guardar resultado»,
+        // «No pierdas tu racha», Archivo, Clasificación, faldón o menú) abrimos
+        // directamente en «Crear cuenta» para ahorrarle un clic y evitar errores
+        // de credenciales al intentar entrar sin cuenta.
+        modoInicial={
+          avisoLogin !== "identidad-ocupada" &&
+          ["endscreen", "garage", "ranking", "faldon", "sumario"].includes(loginSurface)
+            ? "registro"
+            : "entrar"
+        }
         // Solo intentamos linkIdentity si el anónimo tiene racha real (> 0):
         // sin racha que proteger, entrar directo por signInWithOAuth evita el
         // doble login con Google a cualquier jugador que ya tenga cuenta.

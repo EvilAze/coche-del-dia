@@ -63,13 +63,14 @@ export default function LoginModal({
   aviso = null,
   vincularAnonimo = true,
   recuperandoClave = false,
+  modoInicial = "entrar",
 }) {
   const { t, locale } = useT();
   const { tema } = useTheme();
   const toast = useToast();
 
   // "entrar" | "registro" | "recuperar" | "nueva-clave"
-  const [vista, setVista] = useState(recuperandoClave ? "nueva-clave" : "entrar");
+  const [vista, setVista] = useState(recuperandoClave ? "nueva-clave" : modoInicial);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [verClave, setVerClave] = useState(false);
@@ -103,17 +104,25 @@ export default function LoginModal({
     }
   }, [recuperandoClave]);
 
-  // Al cerrarse, reinicia errores y contraseña pero conserva el correo escrito.
+  // Al abrirse, selecciona la pestaña que corresponde al punto de entrada
+  // («registro» desde CTAs de guardar progreso, «entrar» desde cabecera o error
+  // de identidad ocupada). Al cerrarse, limpia errores y contraseña pero
+  // conserva el correo escrito.
   useEffect(() => {
-    if (open) return;
-    setVista(recuperandoClave ? "nueva-clave" : "entrar");
+    if (open) {
+      if (!recuperandoClave) {
+        setVista(aviso === "identidad-ocupada" ? "entrar" : modoInicial);
+      }
+      return;
+    }
+    setVista(recuperandoClave ? "nueva-clave" : modoInicial);
     setPassword("");
     setVerClave(false);
     setErrorForm(null);
     setRecuperacionEnviada(false);
     setConfirmacionPendiente(false);
     setReenvioEn(0);
-  }, [open, recuperandoClave]);
+  }, [open, recuperandoClave, modoInicial, aviso]);
 
   // Cuenta atrás para reenviar el correo de confirmación sin disparar rate limit.
   useEffect(() => {

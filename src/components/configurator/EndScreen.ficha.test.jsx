@@ -49,6 +49,7 @@ async function montar({ won = true, car = COCHE } = {}) {
   vi.doMock("../../lib/edicionApp", () => ({
     momentoDeFaldon: () => false,
     faldonDescartado: () => true,
+    faldonRegistroDescartado: () => true,
   }));
   vi.doMock("../Toast", () => ({ useToast: () => ({ push: vi.fn() }) }));
   vi.doMock("../../lib/haptics", () => ({ haptic: { impactLight: vi.fn() } }));

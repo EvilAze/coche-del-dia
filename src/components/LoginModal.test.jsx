@@ -85,6 +85,11 @@ describe("LoginModal", () => {
     expect(screen.getByText("app.loginPrivacyNote")).toBeTruthy();
   });
 
+  it("abre directamente en Crear cuenta cuando modoInicial es 'registro'", async () => {
+    await montar({ modoInicial: "registro" });
+    expect(screen.getByText("app.registerCta")).toBeTruthy();
+  });
+
   it("valida correo y longitud mínima de contraseña antes de llamar a Supabase", async () => {
     await montar();
     fireEvent.change(screen.getByPlaceholderText("app.emailPlaceholder"), {

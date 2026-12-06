@@ -230,7 +230,11 @@
     "videoTitulo": "Video of the car of the day",
     "nextCar": "Next car in",
     "shareCopied": "Result copied to clipboard",
-    "saveProgressCta": "Save my progress",
+    "saveWinTitle": "Save your result",
+    "saveWinBody": "You scored {points} pts today and unlocked the {model}. Create an account to save them and join the leaderboard.",
+    "saveWinBodyPlain": "Create an account to save your points, streak and join the leaderboard.",
+    "saveLoseTitle": "Rescue this car",
+    "saveLoseBody": "With an account you can rescue missed cars in the Repesca and keep your stats.",
     "saveStreakCta": {
       "one": "Don't lose your {count}-day streak",
       "other": "Don't lose your {count}-day streak"

@@ -46,7 +46,11 @@ import { useDailyStats, Distribution } from "./dailyStats";
 // partida diaria — su pantalla viva es ESTA.
 import NotificationOptIn from "../NotificationOptIn";
 import FaldonApp from "../FaldonApp";
-import { momentoDeFaldon, faldonDescartado } from "../../lib/edicionApp";
+import {
+  momentoDeFaldon,
+  faldonDescartado,
+  faldonRegistroDescartado,
+} from "../../lib/edicionApp";
 import PanelFin from "./PanelFin";
 import RankParte from "./RankParte";
 // (Aquí se importaba `shareGrid` para pintar la rejilla ✅/❌ EN PANTALLA. Esa
@@ -204,20 +208,26 @@ export default function EndScreen({
   // resultado se perdía. Ahora el texto aparece en un cuadro, seleccionado,
   // para copiarlo a mano (auditoría 7-oct, P14).
   const [copiaManual, setCopiaManual] = useState(false);
-  // UNA OFERTA POR PANEL, como mucho. Detrás de Compartir podían apilarse
-  // hasta tres llamadas de peso parecido —guardar el progreso, la edición
-  // Android (que al anónimo TAMBIÉN le pedía la cuenta) y el recordatorio—, y
-  // tres botones seguidos no son tres oportunidades: son ruido (auditoría
-  // 7-oct, F6). Gana la primera que toque, en este orden: la cuenta (sin ella
-  // no se guarda nada), la firma (sin ella no sales en la tabla), la app y el
-  // recordatorio. Leído una vez al abrir, como hacen las propias ofertas, para
-  // que nada aparezca ni desaparezca a mitad de lectura.
-  // (Sin mirar `user`: si entra desde aquí, la oferta de Play sigue en pie.)
-  const [faldonToca] = useState(() => momentoDeFaldon() && !faldonDescartado());
-  const ofertaCuenta = !user;
+  // Reparto limpio de ofertas para no apilar dos tarjetas seguidas arriba:
+  //   · Anónimo en Android web con 3+ días → FaldonApp (cara «Antes de mudarte»)
+  //     hace de oferta de cuenta con su mejor argumento (racha + app).
+  //   · Resto de anónimos → tarjeta concreta de registro arriba (nombrando
+  //     puntos/coche/repesca o racha) + recordatorio diario al pie de la columna
+  //     para que puedan volver mañana aunque aún no creen cuenta.
+  //   · Con cuenta → firma si falta, luego faldón de Play si toca, si no aviso.
+  const [faldonEstado] = useState(() => ({
+    enMomento: momentoDeFaldon(),
+    playDescartado: faldonDescartado(),
+    registroDescartado: faldonRegistroDescartado(),
+  }));
+  const ofertaAppAnon = !user && faldonEstado.enMomento && !faldonEstado.registroDescartado;
+  const ofertaCuenta = !user && !ofertaAppAnon;
   const ofertaFirma = Boolean(won && user && necesitaNick);
-  const ofertaApp = !ofertaCuenta && !ofertaFirma && faldonToca;
-  const ofertaAviso = !ofertaCuenta && !ofertaFirma && !ofertaApp;
+  const ofertaAppUsuario =
+    Boolean(user) && !ofertaFirma && faldonEstado.enMomento && !faldonEstado.playDescartado;
+  const ofertaApp = ofertaAppAnon || ofertaAppUsuario;
+  const ofertaAvisoArriba = Boolean(user) && !ofertaFirma && !ofertaAppUsuario;
+  const ofertaAvisoAbajo = !user && !ofertaAppAnon;
   const alEstamparSello = useSelloSentido({ won, activo: sentirSello });
 
   // ── EL VÍDEO DEL COCHE (temporadas presentadas) ───────────────────────────
@@ -517,13 +527,38 @@ export default function EndScreen({
               <Icon d={I.chevR} size={15} className="cdd-unlock-chev" />
             </button>
           )}
-          {/* Sin cuenta: conservar lo jugado (con la racha nombrada si la hay). */}
+          {/* Sin cuenta: tarjeta concreta con lo que acaba de ganar o puede
+              rescatar en esta partida (más convincente que un genérico «guardar
+              progreso»). */}
           {ofertaCuenta && (
-            <button className="cdd-submit cdd-submit--ghost" onClick={() => onOpenLogin?.("endscreen")}>
-              <span>
-                {streak > 1 ? tn("result.saveStreakCta", streak) : t("result.saveProgressCta")}
-              </span>
-            </button>
+            <section className="oferta">
+              <h3 className="oferta-titulo">
+                {streak > 1
+                  ? tn("result.saveStreakCta", streak)
+                  : won && hasReveal
+                    ? t("result.saveWinTitle")
+                    : t("result.saveLoseTitle")}
+              </h3>
+              <p className="oferta-texto">
+                {won && marcador && hasReveal
+                  ? t("result.saveWinBody", {
+                      points: marcador.totalPoints,
+                      model: car.modelo,
+                    })
+                  : won
+                    ? t("result.saveWinBodyPlain")
+                    : t("result.saveLoseBody")}
+              </p>
+              <div className="oferta-botones">
+                <button
+                  type="button"
+                  className="pm-btn"
+                  onClick={() => onOpenLogin?.("endscreen")}
+                >
+                  {t("app.registerCta")}
+                </button>
+              </div>
+            </section>
           )}
           {/* Ganó, tiene cuenta y le falta firma: el único momento en que elegir
               nick tiene una consecuencia visible (salir en la tabla). */}
@@ -532,9 +567,8 @@ export default function EndScreen({
               <span>{t("result.pickNickCta")}</span>
             </button>
           )}
-          {/* Recordatorio diario: se ofrece UNA vez y devuelve null si ya se
-              preguntó o no hay soporte. */}
-          {ofertaAviso && <NotificationOptIn />}
+          {/* Recordatorio diario para cuentas ya registradas. */}
+          {ofertaAvisoArriba && <NotificationOptIn />}
         </div>
 
         {/* LA RACHA CORTADA, solo al perder y si había racha. Sin rojo: perder
@@ -621,9 +655,10 @@ export default function EndScreen({
           </section>
         )}
 
-        {/* La edición Android: devuelve null salvo Android-en-navegador con días
-            jugados. */}
+        {/* La edición Android (para usuarios o anónimos con 3+ días en Android
+            web) o el recordatorio diario para anónimos al pie de la columna. */}
         {ofertaApp && <FaldonApp user={user} streak={streak} onOpenLogin={onOpenLogin} />}
+        {ofertaAvisoAbajo && <NotificationOptIn />}
 
         <div className="cdd-end-links">
           <button type="button" className="cdd-end-link" onClick={onClose}>

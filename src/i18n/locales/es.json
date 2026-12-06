@@ -230,7 +230,11 @@
     "videoTitulo": "Vídeo del coche del día",
     "nextCar": "Próximo coche en",
     "shareCopied": "Resultado copiado al portapapeles",
-    "saveProgressCta": "Guardar mi progreso",
+    "saveWinTitle": "Guarda tu resultado",
+    "saveWinBody": "Has sumado {points} pts hoy y desbloqueado el {model}. Crea tu cuenta para guardarlos y entrar en la clasificación.",
+    "saveWinBodyPlain": "Crea tu cuenta para guardar tus puntos, tu racha y entrar en la clasificación.",
+    "saveLoseTitle": "Rescata este coche",
+    "saveLoseBody": "Con cuenta puedes rescatar los coches fallados en la Repesca y guardar tus estadísticas.",
     "saveStreakCta": {
       "one": "No pierdas tu racha de {count} día",
       "other": "No pierdas tu racha de {count} días"

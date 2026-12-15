@@ -111,7 +111,7 @@ export default function SchedulePanel({
 
   async function handleRandomize() {
     const ok = window.confirm(
-      "¿Seguro que quieres aleatorizar los coches de los próximos 6 días? Esto reemplazará cualquier coche programado para el futuro."
+      "¿Seguro que quieres aleatorizar los coches de los próximos 6 días? Esto reemplazará cualquier coche programado para el futuro y puede incluir coches sin foto (tendrás que subirla antes de que llegue su día)."
     );
     if (!ok) return;
 

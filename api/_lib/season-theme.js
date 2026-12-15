@@ -208,3 +208,58 @@ export function normalizeThemeFilter(input) {
   // contempla ambas, pero un único valor canónico evita sorpresas al leer).
   return { value: Object.keys(out).length > 0 ? out : null, error: null };
 }
+
+/**
+ * Réplica pura del predicado SQL `car_matches_theme()` (scripts/2026-07-temporadas-tematicas.sql).
+ *
+ * Por qué existe también en JS: `handleRandomize` necesita barajar con CSPRNG
+ * excluyendo los 6 coches recién descartados por el admin y evitando repetir
+ * marca en días seguidos, sin requerir una migración SQL previa y sin saltarse
+ * nunca la temática de la temporada que cubre cada fecha.
+ *
+ * @param {{ tags?: string[]|null, pais?: string|null, make?: string|null, year?: number|null }} car
+ * @param {object|null|undefined} filter
+ * @returns {boolean}
+ */
+export function carMatchesTheme(car, filter) {
+  if (!filter || typeof filter !== "object" || Array.isArray(filter)) return true;
+  const keys = Object.keys(filter);
+  if (keys.length === 0) return true;
+
+  if (filter.tags !== undefined && filter.tags !== null) {
+    if (!Array.isArray(filter.tags)) return false;
+    const carTags = new Set(
+      (Array.isArray(car?.tags) ? car.tags : []).map((t) => String(t).toLowerCase())
+    );
+    const hit = filter.tags.some((t) => carTags.has(String(t).toLowerCase()));
+    if (!hit) return false;
+  }
+
+  if (filter.pais !== undefined && filter.pais !== null) {
+    if (!Array.isArray(filter.pais)) return false;
+    const pais = String(car?.pais ?? "").toLowerCase();
+    const hit = filter.pais.some((p) => String(p).toLowerCase() === pais);
+    if (!hit) return false;
+  }
+
+  if (filter.make !== undefined && filter.make !== null) {
+    if (!Array.isArray(filter.make)) return false;
+    const make = String(car?.make ?? "").toLowerCase();
+    const hit = filter.make.some((m) => String(m).toLowerCase() === make);
+    if (!hit) return false;
+  }
+
+  if (filter.year_from !== undefined && filter.year_from !== null) {
+    if (typeof filter.year_from !== "number") return false;
+    const y = typeof car?.year === "number" ? car.year : -1;
+    if (y < filter.year_from) return false;
+  }
+
+  if (filter.year_to !== undefined && filter.year_to !== null) {
+    if (typeof filter.year_to !== "number") return false;
+    const y = typeof car?.year === "number" ? car.year : 99999;
+    if (y > filter.year_to) return false;
+  }
+
+  return true;
+}

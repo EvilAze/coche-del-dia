@@ -12,6 +12,7 @@ import { useFreshCatalog } from "../data/catalog";
 import DescriptionEnField from "./DescriptionEnField";
 import DescriptionEsField from "./DescriptionEsField";
 import FocusPicker from "./FocusPicker";
+import ImageFinder from "./ImageFinder";
 import ZoomBaseField from "./ZoomBaseField";
 import { DEFAULT_ZOOM_BASE } from "../lib/zoom.js";
 
@@ -30,6 +31,7 @@ const initialForm = {
   // la temporada, pero poder hacerlo aquí evita una segunda pasada por el coche.
   tags: "",
   file: null,
+  importedImageUrl: "",
   // Punto focal del zoom. 0.5/0.5 = centro (igual que el comportamiento
   // por defecto del servidor antes de existir las columnas).
   focus_x: 0.5,
@@ -113,6 +115,21 @@ export default function AddCarPanel({
     setForm((prev) => ({
       ...prev,
       file,
+      importedImageUrl: "",
+      focus_x: 0.5,
+      focus_y: 0.5,
+    }));
+    if (feedback) setFeedback(null);
+  }
+
+  function handleImageImported({ publicUrl }) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setForm((prev) => ({
+      ...prev,
+      file: null,
+      importedImageUrl: publicUrl,
       focus_x: 0.5,
       focus_y: 0.5,
     }));
@@ -137,6 +154,7 @@ export default function AddCarPanel({
     const descriptionEn = form.description_en.trim();
     const yearNum = Number(form.year);
     const file = form.file;
+    const importedImageUrl = form.importedImageUrl;
 
     if (!make || !model) {
       setFeedback({ type: "error", message: "Marca y modelo son obligatorios." });
@@ -153,11 +171,11 @@ export default function AddCarPanel({
       });
       return;
     }
-    if (!file) {
-      setFeedback({ type: "error", message: "Selecciona una imagen del coche." });
+    if (!file && !importedImageUrl) {
+      setFeedback({ type: "error", message: "Selecciona o importa una imagen del coche." });
       return;
     }
-    if (!file.type.startsWith("image/")) {
+    if (file && !file.type.startsWith("image/")) {
       setFeedback({ type: "error", message: "El archivo debe ser una imagen." });
       return;
     }
@@ -166,24 +184,29 @@ export default function AddCarPanel({
     setFeedback(null);
 
     try {
-      // 1) Subir imagen al bucket.
-      const safeName = sanitizeFilename(file.name) || "car.jpg";
-      const path = `${Date.now()}-${safeName}`;
+      // 1) Subir imagen al bucket (o usar la ya importada por ImageFinder).
+      let imageUrl = importedImageUrl || "";
+      let uploadedPath = null;
+      if (file) {
+        const safeName = sanitizeFilename(file.name) || "car.jpg";
+        const path = `${Date.now()}-${safeName}`;
 
-      const { error: uploadError } = await supabase.storage
-        .from(STORAGE_BUCKET)
-        .upload(path, file, {
-          cacheControl: "3600",
-          upsert: false,
-          contentType: file.type,
-        });
-      if (uploadError) throw uploadError;
+        const { error: uploadError } = await supabase.storage
+          .from(STORAGE_BUCKET)
+          .upload(path, file, {
+            cacheControl: "3600",
+            upsert: false,
+            contentType: file.type,
+          });
+        if (uploadError) throw uploadError;
+        uploadedPath = path;
 
-      const { data: publicData } = supabase.storage
-        .from(STORAGE_BUCKET)
-        .getPublicUrl(path);
-      const imageUrl = publicData?.publicUrl;
-      if (!imageUrl) throw new Error("No se pudo obtener la URL pública.");
+        const { data: publicData } = supabase.storage
+          .from(STORAGE_BUCKET)
+          .getPublicUrl(path);
+        imageUrl = publicData?.publicUrl || "";
+        if (!imageUrl) throw new Error("No se pudo obtener la URL pública.");
+      }
 
       // 2) Insertar fila vía endpoint admin.
       const {
@@ -219,8 +242,10 @@ export default function AddCarPanel({
       });
       const addBody = await addRes.json().catch(() => ({}));
       if (!addRes.ok) {
-        // Best-effort cleanup del blob huérfano.
-        await supabase.storage.from(STORAGE_BUCKET).remove([path]);
+        // Best-effort cleanup del blob huérfano si lo subimos en este intento.
+        if (uploadedPath) {
+          await supabase.storage.from(STORAGE_BUCKET).remove([uploadedPath]);
+        }
         throw new Error(
           addBody?.detail || addBody?.error || `HTTP ${addRes.status}`
         );
@@ -469,11 +494,19 @@ export default function AddCarPanel({
               hover:file:bg-accent-dark
               disabled:cursor-not-allowed disabled:opacity-50
             "
-            required
+            required={!form.importedImageUrl}
           />
         </Field>
 
-        {previewUrl && (
+        <ImageFinder
+          marca={form.make}
+          modelo={form.model}
+          anio={form.year}
+          disabled={isSubmitting}
+          onImageImported={handleImageImported}
+        />
+
+        {(previewUrl || form.importedImageUrl) && (
           <Field
             label={
               <>
@@ -485,7 +518,7 @@ export default function AddCarPanel({
             }
           >
             <FocusPicker
-              src={previewUrl}
+              src={previewUrl || form.importedImageUrl}
               value={{ x: form.focus_x, y: form.focus_y }}
               onChange={({ x, y }) =>
                 setForm((prev) => ({ ...prev, focus_x: x, focus_y: y }))
@@ -496,7 +529,7 @@ export default function AddCarPanel({
           </Field>
         )}
 
-        {previewUrl && (
+        {(previewUrl || form.importedImageUrl) && (
           <Field
             label={
               <>

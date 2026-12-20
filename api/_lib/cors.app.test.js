@@ -59,6 +59,7 @@ const DECISIONES = {
   "/api/admin/emergency-swap": { cors: true },
   "/api/admin/car-report": { cors: true },
   "/api/admin/pendientes-imagen": { cors: true },
+  "/api/admin/search-images": { cors: true },
 
   "/api/push": {
     cors: false,

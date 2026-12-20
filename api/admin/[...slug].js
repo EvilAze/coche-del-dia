@@ -44,6 +44,7 @@ import emergencySwap from "../../lib/admin-handlers/emergency-swap.js";
 import masters from "../../lib/admin-handlers/masters.js";
 import suggestSpecs from "../../lib/admin-handlers/suggest-specs.js";
 import pendientesImagen from "../../lib/admin-handlers/pendientes-imagen.js";
+import searchImages from "../../lib/admin-handlers/search-images.js";
 
 const ROUTES = {
   "analytics":     analytics,
@@ -71,6 +72,9 @@ const ROUTES = {
   // Qué coches no tienen foto todavía. Salió del catálogo público porque dice
   // cuáles NO pueden ser el coche del día (ver la cabecera del handler).
   "pendientes-imagen": pendientesImagen,
+  // Buscador e importador de fotos 2K verificadas por visión IA (0 personas,
+  // 0 otros coches). Usa Serper + Claude Vision.
+  "search-images": searchImages,
 };
 
 // PLAZO POR RUTA, en ms. El dispatcher es el único sitio por el que pasan los
@@ -108,6 +112,8 @@ const PLAZO_MS = {
   "analytics": 45000,
   // Descarga, recodifica y sube varias fotos de varios MB por lote.
   "masters": 55000,
+  // Busca candidatas 2K en web + las evalúa con Claude Vision (o importa a Storage).
+  "search-images": 55000,
 };
 
 export default async function handler(req, res) {

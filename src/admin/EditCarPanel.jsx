@@ -15,6 +15,7 @@ import DescriptionEnField from "./DescriptionEnField";
 import DescriptionEsField from "./DescriptionEsField";
 import FichaRendimiento from "./FichaRendimiento";
 import FocusPicker from "./FocusPicker";
+import ImageFinder from "./ImageFinder";
 import ZoomBaseField from "./ZoomBaseField";
 import { DEFAULT_ZOOM_BASE } from "../lib/zoom.js";
 
@@ -433,6 +434,21 @@ export default function EditCarPanel({
     updateField("file", file);
   }
 
+  function handleImageImported({ publicUrl }) {
+    if (previewUrl) URL.revokeObjectURL(previewUrl);
+    setPreviewUrl(null);
+    if (fileInputRef.current) fileInputRef.current.value = "";
+    setAiResult(null);
+    setAiError(null);
+    setForm((prev) => ({
+      ...prev,
+      img: publicUrl,
+      file: null,
+      focus_x: 0.5,
+      focus_y: 0.5,
+    }));
+  }
+
   const dirty = useMemo(() => {
     if (!selectedCarId) return false;
     return (
@@ -443,6 +459,7 @@ export default function EditCarPanel({
       form.description !== originalForm.description ||
       form.description_en !== originalForm.description_en ||
       form.file != null ||
+      form.img !== originalForm.img ||
       form.focus_x !== originalForm.focus_x ||
       form.focus_y !== originalForm.focus_y ||
       form.zoom_base !== originalForm.zoom_base ||
@@ -671,6 +688,7 @@ export default function EditCarPanel({
         patch.description_en = descriptionEn;
       }
       if (newImageUrl) patch.image_url = newImageUrl;
+      else if (form.img && form.img !== originalForm.img) patch.image_url = form.img;
       if (form.focus_x !== originalForm.focus_x) patch.focus_x = form.focus_x;
       if (form.focus_y !== originalForm.focus_y) patch.focus_y = form.focus_y;
       if (form.zoom_base !== originalForm.zoom_base) patch.zoom_base = form.zoom_base;
@@ -1028,7 +1046,7 @@ export default function EditCarPanel({
                 <>
                   Foto del coche
                   <span className="ml-2 normal-case tracking-normal text-muted">
-                    · {form.file ? "nueva seleccionada" : "deja vacío para mantener la actual"}
+                    · {form.file ? "nueva seleccionada" : form.img !== originalForm.img ? "importada (sin guardar)" : "deja vacío para mantener la actual"}
                   </span>
                 </>
               }
@@ -1049,6 +1067,14 @@ export default function EditCarPanel({
                 "
               />
             </Field>
+
+            <ImageFinder
+              marca={form.marca}
+              modelo={form.modelo}
+              anio={form.anio}
+              disabled={isSubmitting}
+              onImageImported={handleImageImported}
+            />
 
             {/* Asistente IA (DDA Arquitectura B): analiza la foto guardada y
                 propone zoom inicial + punto focal en frío. Rellena el

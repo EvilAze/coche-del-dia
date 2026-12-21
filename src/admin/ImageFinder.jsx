@@ -133,6 +133,12 @@ function CandidateCard({
   );
 }
 
+const RES_OPTIONS = [
+  { id: "3k", label: "3K+", minPx: 3000 },
+  { id: "4k", label: "4K+", minPx: 3840 },
+  { id: "2k", label: "2K+", minPx: 2000 },
+];
+
 export default function ImageFinder({
   marca = "",
   modelo = "",
@@ -140,6 +146,7 @@ export default function ImageFinder({
   disabled = false,
   onImageImported,
 }) {
+  const [minRes, setMinRes] = useState("3k");
   const [queryExtra, setQueryExtra] = useState("");
   const [searching, setSearching] = useState(false);
   const [importingUrl, setImportingUrl] = useState(null);
@@ -185,6 +192,7 @@ export default function ImageFinder({
           modelo: modelo.trim(),
           anio: anio ? String(anio).trim() : "",
           query_extra: queryExtra.trim(),
+          min_res: minRes,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -224,6 +232,7 @@ export default function ImageFinder({
           marca: marca.trim(),
           modelo: modelo.trim(),
           anio: anio ? String(anio).trim() : "",
+          min_res: minRes,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -252,6 +261,7 @@ export default function ImageFinder({
 
   const aprobadas = result?.aprobadas ?? [];
   const descartadas = result?.descartadas ?? [];
+  const activeRes = RES_OPTIONS.find((o) => o.id === minRes) || RES_OPTIONS[0];
 
   return (
     <div className="flex flex-col gap-3 rounded-xl border border-border bg-black/25 p-3">
@@ -262,8 +272,32 @@ export default function ImageFinder({
           disabled={!canSearch}
           className="shrink-0 rounded-lg border border-accent/50 bg-accent/10 px-3.5 py-2 text-xs font-semibold uppercase tracking-[0.14em] text-accent transition hover:border-accent hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
         >
-          {searching ? "Buscando y verificando 2K..." : "Buscar fotos 2K con IA"}
+          {searching
+            ? `Buscando y verificando ${activeRes.label}...`
+            : `Buscar fotos ${activeRes.label} con IA`}
         </button>
+        <div
+          className="inline-flex shrink-0 overflow-hidden rounded-lg border border-border bg-bg-primary/60"
+          role="group"
+          aria-label="Resolución mínima"
+        >
+          {RES_OPTIONS.map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setMinRes(opt.id)}
+              disabled={disabled || searching || Boolean(importingUrl)}
+              title={`Mínimo ${opt.minPx} px de ancho`}
+              className={`px-2.5 py-2 font-mono text-[11px] font-semibold transition disabled:opacity-50 ${
+                minRes === opt.id
+                  ? "bg-accent text-bg-primary"
+                  : "text-muted hover:text-white"
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
         <input
           type="text"
           value={queryExtra}
@@ -274,7 +308,7 @@ export default function ImageFinder({
               handleSearch();
             }
           }}
-          placeholder="Refinar (opcional: W124, Stradale, Hakosuka...)"
+          placeholder="Refinar (opcional: W124, Stradale...)"
           maxLength={80}
           disabled={disabled || searching || Boolean(importingUrl)}
           className="w-full rounded-lg border border-border bg-bg-primary/60 px-3 py-2 text-xs text-white placeholder:text-muted/70 focus:border-accent focus:outline-none disabled:opacity-50"
@@ -282,8 +316,9 @@ export default function ImageFinder({
       </div>
 
       <p className="text-[11px] leading-relaxed text-muted">
-        Busca en toda la web originales <strong className="text-white">≥ 2000 px</strong>{" "}
-        y pasa las candidatas por visión IA con tolerancia cero:{" "}
+        Busca en toda la web originales{" "}
+        <strong className="text-white">≥ {activeRes.minPx} px</strong> y pasa las
+        candidatas por visión IA con tolerancia cero:{" "}
         <strong className="text-white">0 personas</strong>,{" "}
         <strong className="text-white">0 otros coches</strong> y exterior completo.
       </p>
@@ -306,7 +341,7 @@ export default function ImageFinder({
             <span>
               {result.vision_fallback ? (
                 <strong className="text-amber-300">
-                  {aprobadas.length} candidatas ≥ 2K (sin filtro visual IA)
+                  {aprobadas.length} candidatas {activeRes.label} (sin filtro visual IA)
                 </strong>
               ) : (
                 <>
@@ -318,7 +353,7 @@ export default function ImageFinder({
                 </>
               )}
               <span className="ml-1 opacity-75">
-                (de {result.total_bruto} en web, {result.total_2k} en ≥2K)
+                (de {result.total_bruto} en web, {result.total_2k} en {activeRes.label})
               </span>
             </span>
             {descartadas.length > 0 && (
@@ -336,8 +371,8 @@ export default function ImageFinder({
 
           {aprobadas.length === 0 ? (
             <p className="rounded-lg border border-amber-400/30 bg-amber-400/5 px-3 py-2 text-xs text-amber-200">
-              Ninguna candidata pasó el filtro estricto (≥ 2K, 0 personas, 0 otros coches).
-              Prueba a añadir un código de chasis/generación en «Refinar» o revisa las descartadas.
+              Ninguna candidata pasó el filtro estricto ({activeRes.label}, 0 personas, 0 otros coches).
+              Prueba a bajar a 2K+, añadir un código de chasis en «Refinar» o revisar las descartadas.
             </p>
           ) : (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

@@ -68,15 +68,17 @@ function CandidateCard({
         <span className="absolute left-2 top-2 rounded bg-black/75 px-1.5 py-0.5 font-mono text-[10px] font-semibold text-white">
           {item.width}×{item.height}
         </span>
-        <span
-          className={`absolute right-2 top-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
-            rejected
-              ? "bg-red-950/85 text-red-200"
-              : "bg-emerald-950/85 text-emerald-200"
-          }`}
-        >
-          {ev.nota ?? "?"}/10
-        </span>
+        {item.evaluacion && (
+          <span
+            className={`absolute right-2 top-2 rounded px-1.5 py-0.5 font-mono text-[10px] font-bold ${
+              rejected
+                ? "bg-red-950/85 text-red-200"
+                : "bg-emerald-950/85 text-emerald-200"
+            }`}
+          >
+            {ev.nota ?? "?"}/10
+          </span>
+        )}
       </div>
 
       <div className="flex flex-1 flex-col justify-between gap-2 p-2.5">
@@ -302,9 +304,19 @@ export default function ImageFinder({
         <div className="flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted">
             <span>
-              <strong className="text-emerald-300">{aprobadas.length} aprobadas</strong>
-              {" · "}
-              {descartadas.length} descartadas
+              {result.vision_fallback ? (
+                <strong className="text-amber-300">
+                  {aprobadas.length} candidatas ≥ 2K (sin filtro visual IA)
+                </strong>
+              ) : (
+                <>
+                  <strong className="text-emerald-300">
+                    {aprobadas.length} aprobadas
+                  </strong>
+                  {" · "}
+                  {descartadas.length} descartadas
+                </>
+              )}
               <span className="ml-1 opacity-75">
                 (de {result.total_bruto} en web, {result.total_2k} en ≥2K)
               </span>

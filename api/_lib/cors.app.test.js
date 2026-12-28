@@ -61,6 +61,7 @@ const DECISIONES = {
   "/api/admin/pendientes-imagen": { cors: true },
   "/api/admin/search-images": { cors: true },
   "/api/admin/server-monitor": { cors: true },
+  "/api/admin/umami-summary": { cors: true },
 
   "/api/push": {
     cors: false,

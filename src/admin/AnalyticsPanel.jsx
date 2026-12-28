@@ -15,6 +15,7 @@ import { useEffect, useState, useMemo } from "react";
 import { supabase } from "../supabaseClient";
 import Identidad, { etiquetaCuenta } from "./Identidad";
 import TablaScroll from "./TablaScroll";
+import UmamiSummarySection from "./UmamiSummarySection";
 
 const RANGE_OPTIONS = [
   { id: "24h", label: "24 h" },
@@ -261,6 +262,8 @@ export default function AnalyticsPanel() {
           {error}
         </div>
       )}
+
+      <UmamiSummarySection range={range} />
 
       {loading && !data && <SkeletonState />}
 

@@ -46,6 +46,7 @@ import suggestSpecs from "../../lib/admin-handlers/suggest-specs.js";
 import pendientesImagen from "../../lib/admin-handlers/pendientes-imagen.js";
 import searchImages from "../../lib/admin-handlers/search-images.js";
 import serverMonitor from "../../lib/admin-handlers/server-monitor.js";
+import umamiSummary from "../../lib/admin-handlers/umami-summary.js";
 
 const ROUTES = {
   "analytics":     analytics,
@@ -79,6 +80,8 @@ const ROUTES = {
   // Telemetría en vivo del servidor Oracle Always Free (CPU, RAM, disco,
   // servicios systemd, Redis, Supabase, Control Flotas y SSL).
   "server-monitor": serverMonitor,
+  // Resumen de tráfico y eventos del Umami self-hosted (127.0.0.1:3002).
+  "umami-summary": umamiSummary,
 };
 
 // PLAZO POR RUTA, en ms. El dispatcher es el único sitio por el que pasan los

@@ -60,6 +60,7 @@ const DECISIONES = {
   "/api/admin/car-report": { cors: true },
   "/api/admin/pendientes-imagen": { cors: true },
   "/api/admin/search-images": { cors: true },
+  "/api/admin/server-monitor": { cors: true },
 
   "/api/push": {
     cors: false,

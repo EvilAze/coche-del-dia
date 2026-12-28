@@ -486,19 +486,17 @@ export default async function handler(req, res) {
         });
       }
       if (wantedFormat === "avif") {
-        // quality 74 (subido de 68) y chromaSubsampling 4:4:4: la imagen del coche es
-        // el centro de la web y los primeros intentos aplican un zoom grande (hasta 3.7x),
-        // donde los artefactos de compresión se hacen muy visibles. Desactivar el subsampling
-        // de croma (4:4:4) mantiene la nitidez absoluta en insignias y faros con muy poco peso extra.
-        // effort 2: NO subir. Effort 4 hace el cold-start de sharp pasar de 1-2 s a 3-8 s.
-        pipeline = pipeline.avif({ quality: 74, effort: 2, chromaSubsampling: "4:4:4" });
+        // Servidor dedicado (4 OCPUs, caché Nginx persistente): calidad máxima
+        // visual (90, effort 4, 4:4:4). Se codifica una sola vez en warm-daily
+        // y se sirve desde caché en <2 ms para todos los usuarios.
+        pipeline = pipeline.avif({ quality: 90, effort: 4, chromaSubsampling: "4:4:4" });
       } else if (wantedFormat === "webp") {
-        // Calidad 90 y smartSubsample: reduce artefactos en bordes contrastados sin penalizar peso
-        pipeline = pipeline.webp({ quality: 90, smartSubsample: true });
+        // Calidad 96 y smartSubsample: prácticamente sin pérdida visual
+        pipeline = pipeline.webp({ quality: 96, smartSubsample: true });
       } else if (wantedFormat === "jpeg") {
-        // Calidad 93 y chromaSubsampling 4:4:4 para máxima fidelidad de color
+        // Calidad 98 y chromaSubsampling 4:4:4 para fidelidad máxima
         pipeline = pipeline.jpeg({
-          quality: 93,
+          quality: 98,
           mozjpeg: true,
           progressive: true,
           chromaSubsampling: "4:4:4",

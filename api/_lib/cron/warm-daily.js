@@ -49,12 +49,14 @@
 
 import { getSupabaseAdmin } from "../supabase.js";
 import { ZOOM_BASE_MIN, ZOOM_BASE_MAX } from "../zoom.js";
+import fs from "node:fs";
+import path from "node:path";
 
 /**
- * Escribe (upsert) un item en Vercel Edge Config vía REST API. La SDK
- * `@vercel/edge-config` es READ-ONLY; las escrituras van por la API HTTP.
- * No es fatal si falla: el warming es el trabajo principal, el Edge Config
- * es la optimización extra del preload.
+ * Escribe (upsert) un item en Vercel Edge Config vía REST API, o en un fichero
+ * JSON local si `LOCAL_EDGE_CONFIG_PATH` está definido (despliegue self-hosted
+ * en Node.js). No es fatal si falla: el warming es el trabajo principal, el
+ * Edge Config es la optimización extra del preload.
  *
  * Exportada porque el cambio de emergencia del coche del día
  * (lib/admin-handlers/emergency-swap.js) tiene que reescribir el MISMO
@@ -63,6 +65,23 @@ import { ZOOM_BASE_MIN, ZOOM_BASE_MAX } from "../zoom.js";
  * distintos, y el middleware solo sabe leer uno.
  */
 export async function writeEdgeConfig(key, value) {
+  const localPath = process.env.LOCAL_EDGE_CONFIG_PATH;
+  if (localPath) {
+    try {
+      let data = {};
+      if (fs.existsSync(localPath)) {
+        data = JSON.parse(fs.readFileSync(localPath, "utf8")) || {};
+      }
+      data[key] = value;
+      fs.mkdirSync(path.dirname(localPath), { recursive: true });
+      const tmp = `${localPath}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify(data), "utf8");
+      fs.renameSync(tmp, localPath);
+      return { ok: true, status: 200, local: true };
+    } catch (err) {
+      return { ok: false, status: 500, body: String(err?.message || err).slice(0, 200) };
+    }
+  }
   const token = process.env.VERCEL_API_TOKEN;
   const configId = process.env.EDGE_CONFIG_ID;
   if (!token || !configId) {
@@ -180,7 +199,7 @@ export async function warmDaily(req, res) {
     // y el CDN la guarde. Si solo leyésemos los headers, Vercel podría
     // cancelar el stream antes de cachear.
     const widths = [640, 1280, 1920];
-    const formats = ["avif", "jpeg"];
+    const formats = ["avif", "webp", "jpeg"];
     const variants = formats.flatMap((f) => widths.map((w) => ({ f, w })));
     const imageUrlBase = `${baseUrl}${body1.img}`;
     const step2Start = Date.now();

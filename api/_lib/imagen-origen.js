@@ -30,11 +30,18 @@
 
 import { conTimeout, PLAZOS, TimeoutError } from "./timeout.js";
 
-// Caché del proceso. Diminuta a propósito: en un día solo se piden el coche
-// de hoy y, como mucho, el de una repesca. Guardar más sería ocupar memoria
-// de la función para nada.
-const MAX_ENTRADAS = 2;
-const TTL_MS = 30 * 60 * 1000;
+// Caché del proceso. En serverless (default) se mantiene pequeña (2 entradas,
+// 30 min); en servidor dedicado con 24 GB RAM se amplía vía env
+// (IMAGE_ORIGIN_CACHE_MAX / IMAGE_ORIGIN_CACHE_TTL_MS) para mantener el
+// catálogo caliente en memoria y reducir el egress de Supabase casi a cero.
+function getMaxEntradas() {
+  const n = Number.parseInt(process.env.IMAGE_ORIGIN_CACHE_MAX || "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 2;
+}
+function getTtlMs() {
+  const n = Number.parseInt(process.env.IMAGE_ORIGIN_CACHE_TTL_MS || "", 10);
+  return Number.isFinite(n) && n > 0 ? n : 30 * 60 * 1000;
+}
 const _cache = new Map(); // url -> { buffer, contentType, en }
 
 /**
@@ -79,8 +86,8 @@ async function descargar(url) {
 }
 
 function guardar(url, entrada) {
-  // Sin librería de LRU: con dos entradas, tirar la más vieja es suficiente.
-  if (_cache.size >= MAX_ENTRADAS) {
+  const maxEntradas = getMaxEntradas();
+  if (_cache.size >= maxEntradas) {
     const masVieja = [..._cache.entries()].sort((a, b) => a[1].en - b[1].en)[0];
     if (masVieja) _cache.delete(masVieja[0]);
   }
@@ -101,12 +108,13 @@ function guardar(url, entrada) {
 export async function leerImagenOrigen(imageUrl) {
   const master = urlDelMaster(imageUrl);
   const candidatos = master ? [master, imageUrl] : [imageUrl];
+  const ttlMs = getTtlMs();
 
   // La caché se consulta por las dos, para no volver a preguntar por un
   // master que ya sabemos que existe (ni redescargar el original).
   for (const url of candidatos) {
     const hit = _cache.get(url);
-    if (hit && Date.now() - hit.en < TTL_MS) {
+    if (hit && Date.now() - hit.en < ttlMs) {
       return { buffer: hit.buffer, contentType: hit.contentType, deMaster: url === master };
     }
   }

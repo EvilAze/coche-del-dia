@@ -19,22 +19,30 @@
 
 import { Ratelimit } from "@upstash/ratelimit";
 import { Redis } from "@upstash/redis";
+import { createLocalRedis } from "./local-redis.js";
 import { conTimeout, PLAZOS } from "./timeout.js";
 
 // Cliente Redis memoizado. _resolved evita reintentar la lectura de envs en
 // cada petición de una instancia warm.
 let _redis;
 let _redisResolved = false;
+let _isLocalRedis = false;
 // Caché de instancias Ratelimit por config: la librería liga el límite a la
 // instancia, así que una por (prefix,max,windowSec).
 const _limiters = new Map();
 
 // Se exporta porque jwks.js lo reutiliza como caché compartida entre
-// instancias. Es el mismo Redis y la misma memoización: abrir un segundo
-// cliente para lo mismo sería gastar conexiones del free tier por nada.
+// instancias. Prefiere REDIS_URL (Redis local en servidor dedicado, <1 ms) y
+// cae a Upstash REST si solo están las envs de Upstash.
 export function getRedis() {
   if (_redisResolved) return _redis;
   _redisResolved = true;
+  const localUrl = process.env.REDIS_URL;
+  if (localUrl) {
+    _isLocalRedis = true;
+    _redis = createLocalRedis(localUrl);
+    return _redis;
+  }
   const url = process.env.UPSTASH_REDIS_REST_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN;
   _redis = url && token ? new Redis({ url, token }) : null;
@@ -43,19 +51,25 @@ export function getRedis() {
 
 function getLimiter({ max, windowSec, prefix }) {
   const redis = getRedis();
-  if (!redis) return null; // sin Upstash → checkRateLimit hará fail-open
+  if (!redis) return null; // sin Redis → checkRateLimit hará fail-open
   const cacheKey = `${prefix}:${max}:${windowSec}`;
   let limiter = _limiters.get(cacheKey);
   if (!limiter) {
-    limiter = new Ratelimit({
-      redis,
-      // Ventana deslizante: max hits por windowSec segundos.
-      limiter: Ratelimit.slidingWindow(max, `${windowSec} s`),
-      // prefix namespacea las keys en Redis (gdc:* vs vg:*).
-      prefix,
-      // analytics OFF: gastaría comandos extra de Upstash sin aportarnos nada.
-      analytics: false,
-    });
+    if (_isLocalRedis) {
+      limiter = {
+        limit: (key) => redis.limit(prefix, key, max, windowSec),
+      };
+    } else {
+      limiter = new Ratelimit({
+        redis,
+        // Ventana deslizante: max hits por windowSec segundos.
+        limiter: Ratelimit.slidingWindow(max, `${windowSec} s`),
+        // prefix namespacea las keys en Redis (gdc:* vs vg:*).
+        prefix,
+        // analytics OFF: gastaría comandos extra de Upstash sin aportarnos nada.
+        analytics: false,
+      });
+    }
     _limiters.set(cacheKey, limiter);
   }
   return limiter;

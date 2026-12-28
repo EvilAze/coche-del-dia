@@ -165,9 +165,8 @@ export default async function handler(req, res) {
           // cromo usa object-contain, así que la proporción tiene que
           // sobrevivir intacta.
           .resize(ancho, ancho, { fit: "inside", withoutEnlargement: true })
-          // 82 y smartSubsample: el cromo se mira de cerca en el detalle, pero
-          // no lleva el zoom bestia del juego (donde daily-image sube a 90).
-          .webp({ quality: 82, smartSubsample: true })
+          // Calidad máxima (95) en servidor dedicado con caché persistente Nginx.
+          .webp({ quality: 95, smartSubsample: true })
           .toBuffer();
         outContentType = "image/webp";
       } catch (err) {

@@ -203,22 +203,29 @@ export async function warmDaily(req, res) {
     const variants = formats.flatMap((f) => widths.map((w) => ({ f, w })));
     const imageUrlBase = `${baseUrl}${body1.img}`;
     const step2Start = Date.now();
-    const settled = await Promise.allSettled(
-      variants.map(async ({ f, w }) => {
+    const settled = await Promise.allSettled([
+      ...variants.map(async ({ f, w }) => {
         const r = await fetch(`${imageUrlBase}&z=1&f=${f}&w=${w}`, {
           headers: { "User-Agent": "VercelCron/warm-daily" },
         });
         await r.arrayBuffer();
         return { format: f, width: w, status: r.status, bytes: r.headers.get("content-length") || null };
-      })
-    );
+      }),
+      (async () => {
+        const r = await fetch(`${baseUrl}/api/og-image`, {
+          headers: { "User-Agent": "VercelCron/warm-daily" },
+        });
+        await r.arrayBuffer();
+        return { format: "og-jpeg", width: 1200, status: r.status, bytes: r.headers.get("content-length") || null };
+      })(),
+    ]);
     result.steps.push({
       step: "daily-image-warm",
       ms: Date.now() - step2Start,
       results: settled.map((s, i) =>
         s.status === "fulfilled"
           ? s.value
-          : { format: variants[i].f, width: variants[i].w, error: s.reason?.message || "unknown" }
+          : { format: variants[i]?.f || "og-jpeg", width: variants[i]?.w || 1200, error: s.reason?.message || "unknown" }
       ),
     });
 

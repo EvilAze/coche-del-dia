@@ -94,12 +94,24 @@ export function plataforma() {
  * @param {string} eventName  Nombre del evento (snake_case).
  * @param {Record<string, any>} [data] Propiedades opcionales del evento.
  */
+function contextoExtra() {
+  try {
+    const lang = (document.documentElement?.lang || navigator.language || "es").slice(0, 2).toLowerCase();
+    const tema = document.documentElement?.classList?.contains("dark") ? "dark" : "light";
+    const w = window.innerWidth || 0;
+    const pantalla = w > 0 ? (w < 640 ? "movil" : w < 1024 ? "tablet" : "escritorio") : "desconocida";
+    return { idioma: lang, tema, pantalla };
+  } catch {
+    return {};
+  }
+}
+
 export function track(eventName, data) {
   if (typeof window === "undefined") return;
   try {
     const umami = window.umami;
     if (umami && typeof umami.track === "function") {
-      umami.track(eventName, { ...data, plataforma: plataforma() });
+      umami.track(eventName, { ...contextoExtra(), ...data, plataforma: plataforma() });
     } else if (import.meta.env.DEV) {
       // En dev mostramos por consola para poder verificar que la llamada
       // ocurre. En prod, simplemente no se envía (script no cargado).

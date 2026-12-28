@@ -23,11 +23,26 @@ import { readNativeLocale } from "../lib/nativeLocale";
 const DICTIONARIES = { es, en };
 export const SUPPORTED = Object.keys(DICTIONARIES);
 const DEFAULT = "es";
+// Idioma de reserva para visitantes cuyo navegador no está en ningún idioma
+// soportado (p. ej. fr, de, it, ja, pt): inglés ("Car of the Day"), dejando
+// español para navegadores hispanohablantes (o con español en navigator.languages).
+const FALLBACK_LOCALE = "en";
 const STORAGE_KEY = "carguessr_locale";
 // Idioma NATIVO por app (Android) sellado en el momento de elegir dentro de la
 // app. Es lo que permite detectar que el usuario cambió el idioma desde los
 // ajustes de Android DESPUÉS. Ver resolveLocale.js para toda la lógica.
 const NATIVE_SEAL_KEY = "carguessr_locale_native_seal";
+
+function detectarIdiomaNavegador() {
+  const lista = Array.isArray(navigator?.languages) && navigator.languages.length
+    ? navigator.languages
+    : [navigator?.language || ""];
+  for (const lang of lista) {
+    const code = typeof lang === "string" ? lang.slice(0, 2).toLowerCase() : "";
+    if (SUPPORTED.includes(code)) return lang;
+  }
+  return navigator?.language || "";
+}
 
 function detectInitialLocale() {
   let stored = null;
@@ -43,10 +58,10 @@ function detectInitialLocale() {
       nativo: readNativeLocale(), // "" en web y en Android < 13 sin elección
       override: stored,
       sello,
-      navegador: navigator?.language || "",
+      navegador: detectarIdiomaNavegador(),
     },
     SUPPORTED,
-    DEFAULT
+    FALLBACK_LOCALE
   );
 }
 

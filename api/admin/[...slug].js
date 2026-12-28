@@ -45,6 +45,7 @@ import masters from "../../lib/admin-handlers/masters.js";
 import suggestSpecs from "../../lib/admin-handlers/suggest-specs.js";
 import pendientesImagen from "../../lib/admin-handlers/pendientes-imagen.js";
 import searchImages from "../../lib/admin-handlers/search-images.js";
+import serverMonitor from "../../lib/admin-handlers/server-monitor.js";
 
 const ROUTES = {
   "analytics":     analytics,
@@ -75,6 +76,9 @@ const ROUTES = {
   // Buscador e importador de fotos 2K verificadas por visión IA (0 personas,
   // 0 otros coches). Usa Serper + Claude Vision.
   "search-images": searchImages,
+  // Telemetría en vivo del servidor Oracle Always Free (CPU, RAM, disco,
+  // servicios systemd, Redis, Supabase, Control Flotas y SSL).
+  "server-monitor": serverMonitor,
 };
 
 // PLAZO POR RUTA, en ms. El dispatcher es el único sitio por el que pasan los

@@ -23,6 +23,7 @@ import PreviewPanel from "./PreviewPanel";
 import AnalyticsPanel from "./AnalyticsPanel";
 import AuditPanel from "./AuditPanel";
 import MensajesPanel from "./MensajesPanel";
+import ServerMonitorPanel from "./ServerMonitorPanel";
 import SwapCarModal from "./SwapCarModal";
 import EstadoStrip from "./EstadoStrip";
 
@@ -37,6 +38,7 @@ const TABS = [
   { id: "analytics", label: "Analítica" },
   { id: "audit", label: "Auditoría" },
   { id: "mensajes", label: "Buzón" },
+  { id: "server", label: "Servidor" },
 ];
 
 function readInitialState() {
@@ -345,7 +347,7 @@ export default function AdminTools({ defaultTab }) {
           role="tablist"
           aria-label="Herramientas de administración"
           onKeyDown={handleTabKeyDown}
-          className="mt-4 grid grid-cols-4 gap-1 rounded-xl border border-border bg-bg-secondary/40 p-1 lg:grid-cols-8"
+          className="mt-4 grid grid-cols-3 gap-1 rounded-xl border border-border bg-bg-secondary/40 p-1 lg:grid-cols-9"
         >
           {TABS.map((t) => {
             const active = tab === t.id;
@@ -432,6 +434,7 @@ export default function AdminTools({ defaultTab }) {
           {tab === "analytics" && <AnalyticsPanel />}
           {tab === "audit" && <AuditPanel />}
           {tab === "mensajes" && <MensajesPanel onSinLeer={setSinLeer} />}
+          {tab === "server" && <ServerMonitorPanel />}
         </main>
       </div>
 

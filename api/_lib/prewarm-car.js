@@ -10,7 +10,7 @@
 // definido) para no interferir con tests unitarios ni entornos sin Nginx.
 
 import { leerImagenOrigen } from "./imagen-origen.js";
-import { createImageToken, IMAGE_MODE_CLEAR, IMAGE_MODE_BLURRED } from "./image-token.js";
+import { signImageToken, IMAGE_MODE_CLEAR, IMAGE_MODE_BLURRED } from "./image-token.js";
 import { versionDePortada } from "./version-imagen.js";
 
 export async function prewarmCarCover(carId, imageUrl) {
@@ -22,8 +22,8 @@ export async function prewarmCarCover(carId, imageUrl) {
     const host = process.env.VERCEL_PROJECT_PRODUCTION_URL || "cochedeldia.com";
     const baseUrl = `https://${host}`;
 
-    const clearToken = createImageToken(carId, IMAGE_MODE_CLEAR);
-    const blurToken = createImageToken(carId, IMAGE_MODE_BLURRED);
+    const clearToken = signImageToken({ carId, mode: IMAGE_MODE_CLEAR });
+    const blurToken = signImageToken({ carId, mode: IMAGE_MODE_BLURRED });
     const v = await versionDePortada(imageUrl);
     const vParam = v ? `&v=${encodeURIComponent(v)}` : "";
 

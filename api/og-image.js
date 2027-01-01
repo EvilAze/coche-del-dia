@@ -35,6 +35,7 @@ import { clampZoomBase, cropPctForAttempt } from "./_lib/zoom.js";
 import { componerTarjetaOG } from "./_lib/og-card.js";
 import { leerImagenOrigen } from "./_lib/imagen-origen.js";
 import { decodeResult } from "./_lib/result-code.js";
+import { conTimeoutOFallback, PLAZOS } from "./_lib/timeout.js";
 
 // Intento cuyo encuadre se publica. 1 = el más cerrado. Ver la nota de arriba.
 const INTENTO = 1;
@@ -101,22 +102,34 @@ export default async function handler(req, res) {
     const focusX = enRango(row.focus_x) ? row.focus_x : 0.5;
     const focusY = enRango(row.focus_y) ? row.focus_y : 0.5;
 
-    // 3) Bytes de origen, por el MISMO helper que daily-image: prefiere el
-    //    máster WebP (misma resolución, la mitad de peso) y cae al original si
-    //    ese coche aún no lo tiene. El `fetch` a pelo que había aquí se traía
-    //    el ORIGINAL ENTERO (~1,3 MB) para acabar publicando una tarjeta de
-    //    1200×630, y no se paga una sola vez: cada plataforma social revalida
-    //    el preview por su cuenta, y el `?r=` de cada partida compartida es una
-    //    URL distinta que vuelve a entrar aquí en frío.
-    //
-    //    De propina entra el plazo de PLAZOS.CDN (regla 21): esto era un fetch
-    //    sin fecha de caducidad, así que un Storage atrancado se comía el
-    //    presupuesto entero de la función y acababa en un 504 en vez de en el
-    //    respaldo estático, que es justo lo que caerAlRespaldo existe para
-    //    evitar.
-    const origen = await leerImagenOrigen(row.image_url);
+    const codigo = new URL(req.url, "https://cochedeldia.com").searchParams.get("r");
+    const intentos = codigo ? decodeResult(codigo) : null;
+
+    // 3) Bytes de origen + estadísticas del día en PARALELO.
+    //    `daily_stats` solo se consulta si viene `?r=` (necesario para pintar
+    //    «TOP X% HOY» / «SOLO EL X% LO SACÓ» dentro de la tarjeta) y va con
+    //    fail-open + plazo corto (regla 21): si tarda o falla, la tarjeta sale
+    //    igualmente limpia sin el porcentaje, y en paralelo añade 0 ms.
+    const [origen, statsRes] = await Promise.all([
+      leerImagenOrigen(row.image_url),
+      intentos?.length
+        ? conTimeoutOFallback(
+            supabaseAdmin
+              .from("daily_stats")
+              .select(
+                "total_games, wins, losses, attempt_1, attempt_2, attempt_3, attempt_4, attempt_5"
+              )
+              .eq("date", hoy)
+              .maybeSingle(),
+            PLAZOS.AUDITORIA,
+            { data: null },
+            { etiqueta: "og-image daily_stats" }
+          )
+        : Promise.resolve({ data: null }),
+    ]);
     if (!origen) return caerAlRespaldo(res, "imagen de origen no disponible");
     const original = origen.buffer;
+    const dailyStats = statsRes?.data ?? null;
 
     // 4) Recorte del intento 1. Calcado de daily-image.js, incluida la
     //    corrección de EXIF: sharp.metadata() da las dimensiones FÍSICAS,
@@ -142,25 +155,16 @@ export default async function handler(req, res) {
     const foto = await recorte.toBuffer();
 
     // 5) La portada. Con `?r=` viene la partida de quien compartió el enlace y
-    //    la tarjeta lleva su rejilla; sin él sale genérica (el caso de quien
-    //    entra a la home directamente, sin venir del enlace de nadie).
-    //
-    //    El código llega de una URL pública que cualquiera puede teclear, así
-    //    que decodeResult está escrito para no lanzar jamás: la basura acaba en
-    //    una lista vacía y la tarjeta sale genérica. Falsificarlo es posible
-    //    —se puede escribir "7" y presumir de haberlo sacado a la primera—
-    //    igual que en Wordle se puede teclear la rejilla a mano. Son derechos
-    //    de fanfarronería, no un saldo.
-    const codigo = new URL(req.url, "https://cochedeldia.com").searchParams.get("r");
-    const intentos = codigo ? decodeResult(codigo) : null;
-    const tarjeta = await componerTarjetaOG(foto, { intentos });
+    //    la tarjeta lleva su rejilla + el percentil real del día; sin él sale
+    //    genérica (el caso de quien entra a la home directamente).
+    const tarjeta = await componerTarjetaOG(foto, { intentos, dailyStats });
 
-    // 6) Cache hasta la medianoche de Madrid, que es cuando deja de ser cierta.
-    //    Las plataformas sociales cachean por su cuenta y de forma bastante
-    //    caprichosa; esto es lo máximo que podemos declarar. Lo que de verdad
-    //    fuerza un preview nuevo cada día es que el enlace compartido lleve la
-    //    fecha (ver buildShareText en src/lib/shareText.js).
-    const ttl = segundosHastaMedianocheMadrid();
+    // 6) Cache: la tarjeta genérica vive hasta medianoche de Madrid; la de una
+    //    partida (`?r=`) refresca cada 5 min en caché compartida para que el
+    //    «TOP X% HOY» refleje las estadísticas reales a medida que avanza el día.
+    const ttl = intentos?.length
+      ? Math.min(300, segundosHastaMedianocheMadrid())
+      : segundosHastaMedianocheMadrid();
     res.setHeader("Content-Type", "image/jpeg");
     res.setHeader("Content-Length", String(tarjeta.length));
     res.setHeader(

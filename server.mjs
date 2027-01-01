@@ -157,18 +157,14 @@ function getBaseHtml() {
   return fs.readFileSync(path.join(BUILD_DIR, "index.html"), "utf8");
 }
 
-// Resuelve el titular de pique a partir del código de la URL sin tocar la DB:
+// Resuelve el titular editorial a partir del código de la URL sin tocar la DB:
 // último dígito "7" (marca+modelo+año) = victoria en N intentos; si no, "X/5".
 function titularDeResultado(codigo) {
   if (!codigo) return null;
   const gano = codigo[codigo.length - 1] === "7";
-  if (gano) {
-    const n = codigo.length;
-    return n === 1
-      ? "Coche del Día · 1/5 — A la primera. ¿Te atreves?"
-      : `Coche del Día · ${n}/5 — ¿Lo sacas en menos?`;
-  }
-  return "Coche del Día · X/5 — Hoy es un hueso. ¿Puedes sacarlo?";
+  return gano
+    ? `Coche del Día · Resuelto en ${codigo.length}/5`
+    : "Coche del Día · Sin resolver (X/5)";
 }
 
 function reescribirEtiquetas(html, fecha, codigo, origin = "https://cochedeldia.com") {

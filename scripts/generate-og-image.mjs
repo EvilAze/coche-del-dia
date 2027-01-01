@@ -5,13 +5,13 @@
 // proyecto (`public/fonts/mona-sans` y `geist-mono`) + la silueta del logo
 // (`assets/brand-logo-source.png`).
 //
-// Por qué se pre-renderiza aquí y no en el servidor: el runtime serverless de
-// Vercel no trae fuentes y rasterizar texto allí devuelve cajitas (tofu).
+// Por qué se pre-renderiza aquí y no en el servidor: evita depender de fuentes
+// instaladas en el sistema operativo del servidor.
 //
 // Produce:
-//   1. api/_lib/og-overlay.js  → OVERLAY_PNG_BASE64 (capa 1200×630 con hueco
-//      redondeado transparente para la foto a color + píldora «INTENTO 1 / 5»
-//      flotando encima) y MARCADORES_BASE64 (las seis tarjetas 1/5…5/5, X/5).
+//   1. api/_lib/og-overlay.js  → OVERLAY_PNG_BASE64, MARCADORES_BASE64
+//      (tarjetas 1/5…5/5, X/5) y BADGE_SPRITES (glifos Geist Mono para pintar
+//      en vivo «TOP X% HOY» y «SOLO EL X% LO SACÓ» sin fuentes en servidor).
 //   2. public/og-image.jpg     → respaldo estático completo compuesto por la
 //      misma `componerTarjetaOG` que usa `api/og-image.js`.
 //
@@ -37,6 +37,7 @@ import {
   CARD_W,
   CARD_H,
   CARD_R,
+  BADGE_SPRITE_H,
   CLAVES_MARCADOR,
   componerTarjetaOG,
 } from "../api/_lib/og-card.js";
@@ -145,10 +146,6 @@ function cssFuentes(fontBase) {
   }`;
 }
 
-// Capa base (1200×630 opaca): fondo Asfalto, identidad de marca, tarjeta
-// genérica inferior (cuando se comparte la home sin `?r=`) y bisel derecho.
-// El hueco de la foto se perfora después con sharp `dest-out` para obtener
-// esquinas redondeadas antialiaseadas exactas.
 function htmlBase(fontBase, carB64) {
   const bezelX = FOTO_X - 12;
   const bezelY = FOTO_Y - 12;
@@ -291,7 +288,6 @@ function htmlBase(fontBase, carB64) {
     color: #a3a9b5;
   }
 
-  /* Pie con dominio */
   .dominio {
     position: absolute;
     left: ${CARD_X}px;
@@ -303,7 +299,6 @@ function htmlBase(fontBase, carB64) {
     color: #8b929e;
   }
 
-  /* Bisel derecho alrededor del hueco de fotografía */
   .bisel {
     position: absolute;
     left: ${bezelX}px;
@@ -361,9 +356,6 @@ function htmlBase(fontBase, carB64) {
 </html>`;
 }
 
-// Cromo transparente que va ENCIMA de la foto viva: la píldora «INTENTO 1 / 5»
-// en la esquina superior derecha del recorte + un filete interior sutil que
-// limpia el encuentro con fotos muy oscuras o muy claras.
 function htmlCromoSobreFoto(fontBase) {
   return `<!doctype html>
 <html>
@@ -413,46 +405,16 @@ function htmlCromoSobreFoto(fontBase) {
 </html>`;
 }
 
-// Tarjeta de marcador pre-renderizada (528×224) para las seis variantes
-// 1/5…5/5 y X/5. La mitad derecha queda despejada para que `dibujarRejilla()`
-// estampe allí los intentos reales del jugador en tiempo de ejecución.
+// Tarjetas de marcador (528×224). La zona inferior izquierda (y=154..190) se
+// deja libre para la píldora dinámica («TOP X% HOY» / «SOLO EL X% LO SACÓ» /
+// «RETO DE HOY») que compone `api/_lib/og-card.js` en tiempo real.
 const META_MARCADOR = {
-  "1": {
-    kicker: "A QUEMARROPA",
-    kickerColor: "#e8c86e",
-    scoreColor: "#e8c86e",
-    pique: "A la primera. ¿Te atreves?",
-  },
-  "2": {
-    kicker: "RESUELTO",
-    kickerColor: "#3fcf8e",
-    scoreColor: "#f5f6f7",
-    pique: "¿Lo sacas en menos?",
-  },
-  "3": {
-    kicker: "RESUELTO",
-    kickerColor: "#3fcf8e",
-    scoreColor: "#f5f6f7",
-    pique: "¿Lo sacas en menos?",
-  },
-  "4": {
-    kicker: "SALVADO",
-    kickerColor: "#3fcf8e",
-    scoreColor: "#f5f6f7",
-    pique: "¿Lo sacas en menos?",
-  },
-  "5": {
-    kicker: "AL LÍMITE",
-    kickerColor: "#e8c86e",
-    scoreColor: "#f5f6f7",
-    pique: "¿Lo sacas en menos?",
-  },
-  X: {
-    kicker: "SIN RESOLVER",
-    kickerColor: "#f86852",
-    scoreColor: "#f86852",
-    pique: "Hoy es un hueso. ¿Puedes?",
-  },
+  "1": { kicker: "A QUEMARROPA", kickerColor: "#e8c86e", scoreColor: "#e8c86e" },
+  "2": { kicker: "RESUELTO", kickerColor: "#3fcf8e", scoreColor: "#f5f6f7" },
+  "3": { kicker: "RESUELTO", kickerColor: "#3fcf8e", scoreColor: "#f5f6f7" },
+  "4": { kicker: "SALVADO", kickerColor: "#3fcf8e", scoreColor: "#f5f6f7" },
+  "5": { kicker: "AL LÍMITE", kickerColor: "#e8c86e", scoreColor: "#f5f6f7" },
+  X: { kicker: "SIN RESOLVER", kickerColor: "#f86852", scoreColor: "#f86852" },
 };
 
 function htmlMarcador(fontBase, clave) {
@@ -479,16 +441,8 @@ function htmlMarcador(fontBase, clave) {
     background: #1b1e22;
     border: 1px solid rgba(255, 255, 255, 0.11);
     border-radius: ${CARD_R}px;
-    padding: 26px 28px;
-    display: flex;
-    align-items: center;
+    padding: 28px 28px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
-  }
-  .col-izq {
-    width: 288px;
-    display: flex;
-    flex-direction: column;
-    justify-content: center;
   }
   .kicker {
     font-family: 'Geist Mono', monospace;
@@ -496,22 +450,15 @@ function htmlMarcador(fontBase, clave) {
     font-weight: 600;
     letter-spacing: 0.12em;
     color: ${m.kickerColor};
-    margin-bottom: 6px;
+    margin-bottom: 10px;
   }
   .score {
-    font-size: 86px;
+    font-size: 88px;
     font-weight: 700;
-    line-height: 0.94;
+    line-height: 0.92;
     letter-spacing: -0.03em;
     color: ${m.scoreColor};
     font-variant-numeric: tabular-nums;
-  }
-  .pique {
-    margin-top: 12px;
-    font-size: 19px;
-    font-weight: 500;
-    color: #c1c7d0;
-    line-height: 1.25;
   }
   .divisor {
     position: absolute;
@@ -525,15 +472,101 @@ function htmlMarcador(fontBase, clave) {
 </head>
 <body>
   <div class="card">
-    <div class="col-izq">
-      <div class="kicker">${m.kicker}</div>
-      <div class="score">${clave}/5</div>
-      <div class="pique">${m.pique}</div>
-    </div>
+    <div class="kicker">${m.kicker}</div>
+    <div class="score">${clave}/5</div>
     <div class="divisor"></div>
   </div>
 </body>
 </html>`;
+}
+
+// Pre-renderiza un conjunto de sprites de texto Geist Mono a la misma altura y
+// línea base (`BADGE_SPRITE_H`) para componer «TOP X% HOY» y «SOLO EL X% LO SACÓ»
+// en el servidor sin necesitar fuentes instaladas.
+async function generarSpritesBadge(browser, fontBase) {
+  const items = [
+    { key: "topPre", text: "TOP ", color: "#e8c86e" },
+    { key: "topSuf", text: " HOY", color: "#e8c86e" },
+    { key: "soloPre", text: "SOLO EL ", color: "#f86852" },
+    { key: "soloSuf", text: " LO SACÓ", color: "#f86852" },
+    { key: "fallback", text: "RETO DE HOY", color: "#9da4b0" },
+  ];
+  const chars = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "%"];
+  for (const ch of chars) {
+    items.push({ key: `oro:${ch}`, text: ch, color: "#e8c86e" });
+    items.push({ key: `rojo:${ch}`, text: ch, color: "#f86852" });
+  }
+
+  const html = `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<style>
+  ${cssFuentes(fontBase)}
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 400px;
+    height: ${items.length * 40}px;
+    background: transparent;
+    -webkit-font-smoothing: antialiased;
+  }
+  .fila {
+    height: 40px;
+    display: flex;
+    align-items: flex-start;
+  }
+  .sp {
+    display: inline-flex;
+    align-items: center;
+    height: ${BADGE_SPRITE_H}px;
+    line-height: ${BADGE_SPRITE_H}px;
+    font-family: 'Geist Mono', monospace;
+    font-size: 14px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    white-space: pre;
+  }
+</style>
+</head>
+<body>
+  ${items
+    .map(
+      (it, idx) =>
+        `<div class="fila"><span id="s${idx}" class="sp" style="color:${it.color}">${it.text}</span></div>`
+    )
+    .join("\n")}
+</body>
+</html>`;
+
+  const context = await browser.newContext({
+    viewport: { width: 400, height: items.length * 40 },
+    deviceScaleFactor: 1,
+  });
+  const page = await context.newPage();
+  await page.setContent(html, { waitUntil: "networkidle" });
+  await page.evaluate(() => document.fonts.ready);
+  await page.waitForTimeout(100);
+
+  const out = { oro: {}, rojo: {} };
+  for (let i = 0; i < items.length; i++) {
+    const it = items[i];
+    const box = await page.locator(`#s${i}`).boundingBox();
+    const w = Math.max(1, Math.ceil(box.width));
+    const h = BADGE_SPRITE_H;
+    const raw = await page.screenshot({
+      type: "png",
+      omitBackground: true,
+      clip: { x: Math.floor(box.x), y: Math.floor(box.y), width: w, height: h },
+    });
+    const opt = await sharp(raw).png({ compressionLevel: 9 }).toBuffer();
+    const entry = { w, h, b64: opt.toString("base64") };
+
+    if (it.key.startsWith("oro:")) out.oro[it.key.slice(4)] = entry;
+    else if (it.key.startsWith("rojo:")) out.rojo[it.key.slice(5)] = entry;
+    else out[it.key] = entry;
+  }
+  await context.close();
+  return out;
 }
 
 async function screenshotHtml(browser, width, height, html, omitBackground = false) {
@@ -550,8 +583,6 @@ async function screenshotHtml(browser, width, height, html, omitBackground = fal
   return buf;
 }
 
-// Recorte cuadrado del splash-car para el respaldo estático public/og-image.jpg
-// (encuadre atractivo del frontal del Skyline GT-R, coherente con el intento 1).
 async function recorteSplashRespaldo() {
   const meta = await sharp(SPLASH_CAR).metadata();
   const lado = Math.round(Math.min(meta.width, meta.height) * 0.72);
@@ -595,8 +626,7 @@ async function generate() {
       .png({ palette: true, quality: 92, compressionLevel: 9 })
       .toBuffer();
 
-    // 2) Los seis marcadores (1/5…5/5, X/5), también con paleta optimizada
-    //    para mantener `api/_lib/og-overlay.js` ligero en el bundle serverless.
+    // 2) Los seis marcadores (1/5…5/5, X/5).
     const marcadores = {};
     for (const clave of CLAVES_MARCADOR) {
       const raw = await screenshotHtml(
@@ -612,7 +642,8 @@ async function generate() {
       marcadores[clave] = opt.toString("base64");
     }
 
-    const pesoMarcadores = Object.values(marcadores).reduce((n, b) => n + b.length, 0);
+    // 3) Sprites Geist Mono para la píldora dinámica de percentil.
+    const badgeSprites = await generarSpritesBadge(browser, fontBase);
 
     const modulo = `// api/_lib/og-overlay.js
 // GENERADO — no editar a mano. Se regenera con: npm run og:build
@@ -620,30 +651,27 @@ async function generate() {
 // La capa fija de la tarjeta Open Graph (${W}×${H}, estética «Asfalto»), ya
 // rasterizada con Mona Sans + Geist Mono: identidad de marca, bisel con hueco
 // transparente para la foto a todo color y píldora «INTENTO 1 / 5». Más los
-// seis marcadores (1/5…5/5, X/5). El porqué completo, en api/_lib/og-card.js.
+// seis marcadores (1/5…5/5, X/5) y los sprites Geist Mono del percentil.
 export const OVERLAY_PNG_BASE64 =
   "${overlayPng.toString("base64")}";
 
 export const MARCADORES_BASE64 = {
 ${CLAVES_MARCADOR.map((k) => `  "${k}":\n    "${marcadores[k]}",`).join("\n")}
 };
+
+export const BADGE_SPRITES = ${JSON.stringify(badgeSprites)};
 `;
     await writeFile(OUT_OVERLAY, modulo, "utf8");
     console.log(
-      `✓ ${OUT_OVERLAY} (capa ${Math.round(overlayPng.length / 1024)} KB + ` +
-        `${CLAVES_MARCADOR.length} marcadores, ${Math.round(pesoMarcadores / 1024)} KB en base64)`
+      `✓ ${OUT_OVERLAY} (${Math.round(modulo.length / 1024)} KB totales: capa + 6 marcadores + sprites)`
     );
 
-    // 3) Respaldo estático (public/og-image.jpg) usando la capa RECIÉN
-    //    generada en memoria. Antes se hacía un import dinámico de og-card.js
-    //    con ?v=..., pero Node seguía cacheando el import estático interno de
-    //    ./og-overlay.js y el respaldo salía con la piel anterior en la primera
-    //    ejecución. Pasando los buffers explícitos el script es idempotente en
-    //    una sola pasada.
+    // 4) Respaldo estático (public/og-image.jpg) con las capas recién generadas.
     const fotoRespaldo = await recorteSplashRespaldo();
     const tarjeta = await componerTarjetaOG(fotoRespaldo, {
       overlayBase64: overlayPng.toString("base64"),
       marcadoresBase64: marcadores,
+      badgeSprites,
     });
     await writeFile(OUT_JPG, tarjeta);
     console.log(`✓ ${OUT_JPG} (${W}×${H}, ${Math.round(tarjeta.length / 1024)} KB)`);

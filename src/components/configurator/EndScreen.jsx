@@ -268,15 +268,11 @@ export default function EndScreen({
   // Percentil: solo se enseña si hay dato y ventaja real (el hook lo deja en 0
   // para quien pierde o cuando aún no hay partidas suficientes).
   const pct = daily.ready && won ? daily.betterThanPct : 0;
-  // Texto vivo de compartir: cuando /api/daily-stats responde, se enriquece al
-  // vuelo con "(Top X% hoy)" o "(solo lo sacó el X%)" y el enlace /r/DD-MM/COD.
-  // Si el panel se montara sin intentos (tests/defensivo), cae al prop.
+  // Texto limpio de compartir (dos líneas + enlace /r/DD-MM/CODIGO): la
+  // tarjeta OG muestra la rejilla y el Top % del día sin duplicar ruido.
   const textoCompartir =
     Array.isArray(guesses) && guesses.length > 0
-      ? buildShareText(guesses, streak, max, undefined, {
-          daily: daily.ready ? daily : null,
-          locale,
-        })
+      ? buildShareText(guesses, streak, max, undefined, { locale })
       : shareText;
 
   async function copyShare() {

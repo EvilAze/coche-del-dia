@@ -3,38 +3,34 @@
 //
 // Dos consumidores:
 //   · api/og-image.js               → la tarjeta VIVA, con el recorte a todo
-//                                     color del intento 1 del coche de hoy.
+//                                     color del intento 1 del coche de hoy,
+//                                     la rejilla del jugador y la píldora de
+//                                     percentil («TOP X% HOY» / «SOLO EL X%
+//                                     LO SACÓ») calculada desde daily_stats.
 //   · scripts/generate-og-image.mjs → la capa fija pre-renderizada (con Mona
 //                                     Sans + Geist Mono locales) y el respaldo
 //                                     estático (public/og-image.jpg).
 // Una sola geometría: generador y servidor importan las mismas constantes de
 // posición, así no pueden divergir nunca.
 //
-// POR QUÉ A TODO COLOR Y SOBRE ASFALTO
-//   1. La versión anterior pintaba papel crema y foto en duotono sepia (la
-//      piel «Prensa del motor» retirada en oct-2026). En un chat oscuro de
-//      WhatsApp/Telegram, la foto en sepia se perdía; para un aficionado al
-//      motor, el COLOR DE PINTURA es la mitad del gancho que frena el scroll.
-//   2. El hueco de la foto pasa a ser casi cuadrado (508×538), acorde con el
-//      recorte cuadrado del intento 1 que saca api/og-image.js: antes (440×630)
-//      se comía el 30% lateral del detalle del faro o la llanta.
-//
 // POR QUÉ EL TEXTO NO SE DIBUJA EN TIEMPO DE EJECUCIÓN
-//   El runtime serverless de Vercel no trae fuentes, así que rasterizar <text>
-//   en producción devuelve cajitas (tofu). Toda la tipografía —wordmark,
-//   etiqueta, pill «INTENTO 1 / 5» y los seis marcadores 1/5…5/5, X/5— se
-//   pre-renderiza en `npm run og:build` a PNGs embebidos en `og-overlay.js`.
-//   En el servidor solo se redimensiona la foto a color y se rasteriza la
-//   rejilla de veredictos con <rect> y <path> puros (cero fuentes).
+//   El runtime de producción no depende de fuentes instaladas en el SO. Toda
+//   la tipografía —wordmark, píldora «INTENTO 1 / 5», los seis marcadores
+//   1/5…X/5 y los glifos monoespaciados (0-9, %, «TOP », « HOY», «SOLO EL »,
+//   « LO SACÓ») en Geist Mono— se pre-renderiza en `npm run og:build` dentro
+//   de `og-overlay.js`. En el servidor solo se redimensiona la foto a color,
+//   se colocan los sprites pre-renderizados y se rasteriza la rejilla con
+//   <rect> y <path> puros (cero fuentes).
 
 import sharp from "sharp";
-// Import de NAMESPACE a propósito (ver comentario histórico): permite que el
-// generador arranque aunque el overlay anterior aún no exporte un campo nuevo,
-// y que la tarjeta degrade sin romper si faltan marcadores.
+// Import de NAMESPACE a propósito: permite que el generador arranque aunque el
+// overlay anterior aún no exporte un campo nuevo, y que la tarjeta degrade sin
+// romper si faltan marcadores o sprites.
 import * as capa from "./og-overlay.js";
 
 const OVERLAY_PNG_BASE64 = capa.OVERLAY_PNG_BASE64;
 const MARCADORES_BASE64 = capa.MARCADORES_BASE64 ?? {};
+const BADGE_SPRITES = capa.BADGE_SPRITES ?? null;
 
 export const W = 1200;
 export const H = 630;
@@ -59,6 +55,19 @@ export const CARD_W = 528;
 export const CARD_H = 224;
 export const CARD_R = 18;
 
+// Píldora dinámica de percentil («TOP 14% HOY» / «SOLO EL 31% LO SACÓ»)
+// situada debajo del marcador grande dentro de la tarjeta de resultado.
+export const BADGE_X = CARD_X + 28;
+export const BADGE_Y = CARD_Y + 154;
+export const BADGE_H = 36;
+export const BADGE_R = 8;
+export const BADGE_PAD_X = 14;
+export const BADGE_SPRITE_H = 24;
+
+// Mínimo de partidas en daily_stats para enseñar el porcentaje (misma regla
+// que src/components/configurator/dailyStats.jsx).
+const MIN_GAMES_BADGE = 5;
+
 // Zona reservada a la rejilla de intentos dentro de la tarjeta de resultado.
 const GRID_CENTER_X = CARD_X + 422;
 const GRID_CENTER_Y = CARD_Y + Math.round(CARD_H / 2);
@@ -81,15 +90,12 @@ async function procesarFoto(entrada) {
 }
 
 // Rejilla de veredicto «Asfalto» (3 columnas × 1..5 filas) dibujada con formas
-// vectoriales puras (<rect> + <path>), cero texto: 100% inmune a la ausencia
-// de fuentes en Vercel.
+// vectoriales puras (<rect> + <path>), cero texto.
 function dibujarRejilla(intentos) {
   if (!intentos?.length) return null;
   const filas = intentos.slice(0, 5);
   const n = filas.length;
 
-  // 5 filas ajustan ligeramente el tamaño para mantener respiración vertical
-  // generosa dentro de los 224px de la tarjeta.
   const cell = n >= 5 ? 27 : 32;
   const gap = n >= 5 ? 6 : 7;
   const radio = n >= 5 ? 6 : 7;
@@ -106,7 +112,6 @@ function dibujarRejilla(intentos) {
           const x = x0 + c * (cell + gap);
           const y = y0 + f * (cell + gap);
           if (ok) {
-            // Check centrado en coordenadas proporcionales al cuadro.
             const p1x = (x + cell * 0.27).toFixed(1);
             const p1y = (y + cell * 0.52).toFixed(1);
             const p2x = (x + cell * 0.44).toFixed(1);
@@ -150,25 +155,144 @@ export function claveMarcador(intentos) {
 }
 
 /**
+ * Calcula qué píldora estadística corresponde mostrar dentro de la tarjeta OG
+ * a partir de los intentos de la partida y la fila `daily_stats` del día.
+ * Acepta tanto el formato de tabla Supabase (`total_games`, `attempt_1`…) como
+ * el formato normalizado (`totalGames`, `distribution`).
+ *
+ * @returns {{ tipo: "top"|"solo", pct: number } | null}
+ */
+export function calcularBadge(intentos, dailyStats) {
+  const clave = claveMarcador(intentos);
+  if (!clave || !dailyStats) return null;
+
+  const totalGames = Number(dailyStats.total_games ?? dailyStats.totalGames ?? 0);
+  if (!Number.isFinite(totalGames) || totalGames < MIN_GAMES_BADGE) return null;
+
+  const wins = Number(dailyStats.wins ?? 0);
+  const losses = Number(dailyStats.losses ?? 0);
+  const dist = Array.isArray(dailyStats.distribution)
+    ? dailyStats.distribution.map((n) => Number(n) || 0)
+    : [
+        Number(dailyStats.attempt_1) || 0,
+        Number(dailyStats.attempt_2) || 0,
+        Number(dailyStats.attempt_3) || 0,
+        Number(dailyStats.attempt_4) || 0,
+        Number(dailyStats.attempt_5) || 0,
+      ];
+
+  if (clave !== "X") {
+    const attempts = Number(clave);
+    let worse = losses;
+    for (let i = attempts; i < 5; i++) worse += dist[i] || 0;
+    const betterThanPct = Math.round((worse / totalGames) * 100);
+    // Solo mostramos «TOP X% HOY» cuando el resultado está en la mitad
+    // superior del día (Top 1%..Top 50%): evita etiquetas poco favorecedoras.
+    if (betterThanPct >= 50) {
+      return { tipo: "top", pct: Math.max(1, Math.min(50, 100 - betterThanPct)) };
+    }
+    return null;
+  }
+
+  // En derrota: si hoy fue un coche difícil (≤65% de acierto), el dato valida
+  // la dificultad en la tarjeta sin necesidad de texto extra en el chat.
+  const winRate = Math.round((wins / totalGames) * 100);
+  if (winRate > 0 && winRate <= 65) {
+    return { tipo: "solo", pct: winRate };
+  }
+  return null;
+}
+
+// Construye las capas sharp (fondo de píldora SVG + sprites de texto Geist
+// Mono pre-renderizados) para la píldora de percentil. Si falta algún sprite,
+// degrada en silencio devolviendo [].
+function construirCapasBadge(badge, sprites) {
+  if (!sprites) return [];
+
+  // Sin estadísticas suficientes aún (madrugada o 5/5 fácil): etiqueta sobria
+  // para mantener equilibrada la columna izquierda de la tarjeta.
+  if (!badge) {
+    const s = sprites.fallback;
+    if (!s?.b64) return [];
+    const pillW = s.w + BADGE_PAD_X * 2;
+    const pillSvg = Buffer.from(
+      `<svg width="${pillW}" height="${BADGE_H}" xmlns="http://www.w3.org/2000/svg">` +
+        `<rect x="0.5" y="0.5" width="${pillW - 1}" height="${BADGE_H - 1}" rx="${BADGE_R}" fill="#252930" stroke="#3c4149" stroke-width="1"/>` +
+        `</svg>`
+    );
+    return [
+      { input: pillSvg, top: BADGE_Y, left: BADGE_X },
+      {
+        input: Buffer.from(s.b64, "base64"),
+        top: BADGE_Y + Math.round((BADGE_H - s.h) / 2),
+        left: BADGE_X + BADGE_PAD_X,
+      },
+    ];
+  }
+
+  const esTop = badge.tipo === "top";
+  const paleta = esTop ? sprites.oro : sprites.rojo;
+  const pre = esTop ? sprites.topPre : sprites.soloPre;
+  const suf = esTop ? sprites.topSuf : sprites.soloSuf;
+  if (!paleta || !pre?.b64 || !suf?.b64) return [];
+
+  const chars = `${Math.max(1, Math.min(99, Math.round(badge.pct)))}%`.split("");
+  const secuencia = [pre];
+  for (const ch of chars) {
+    const sp = paleta[ch];
+    if (!sp?.b64) return [];
+    secuencia.push(sp);
+  }
+  secuencia.push(suf);
+
+  const textoW = secuencia.reduce((acc, s) => acc + s.w, 0);
+  const pillW = textoW + BADGE_PAD_X * 2;
+  const fill = esTop ? "rgba(232, 200, 110, 0.14)" : "rgba(248, 104, 82, 0.14)";
+  const stroke = esTop ? "rgba(232, 200, 110, 0.40)" : "rgba(248, 104, 82, 0.40)";
+
+  const pillSvg = Buffer.from(
+    `<svg width="${pillW}" height="${BADGE_H}" xmlns="http://www.w3.org/2000/svg">` +
+      `<rect x="0.5" y="0.5" width="${pillW - 1}" height="${BADGE_H - 1}" rx="${BADGE_R}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>` +
+      `</svg>`
+  );
+
+  const capas = [{ input: pillSvg, top: BADGE_Y, left: BADGE_X }];
+  let x = BADGE_X + BADGE_PAD_X;
+  for (const sp of secuencia) {
+    capas.push({
+      input: Buffer.from(sp.b64, "base64"),
+      top: BADGE_Y + Math.round((BADGE_H - sp.h) / 2),
+      left: x,
+    });
+    x += sp.w;
+  }
+  return capas;
+}
+
+/**
  * Compone la tarjeta completa (1200×630 JPEG):
  *   1. Lienzo base grafito «Asfalto».
  *   2. Foto del coche del día A TODO COLOR colocada en el hueco derecho.
  *   3. Capa fija «Asfalto» por encima (enmascara las esquinas redondeadas del
  *      hueco de foto y pinta el bisel, el wordmark y la píldora «INTENTO 1 / 5»).
  *   4. Si hay partida (`intentos`), la tarjeta pre-renderizada del marcador
- *      (1/5…X/5 + frase de pique) y encima la rejilla vectorial viva.
+ *      (1/5…X/5), la píldora viva de percentil («TOP X% HOY» / «SOLO EL X% LO
+ *      SACÓ») y la rejilla vectorial viva.
  *
  * @param {Buffer|string} foto  Bytes de la imagen (o ruta, para el script).
  * @param {object} [opciones]
- * @param {Array}  [opciones.intentos]  Partida decodificada (result-code.js).
+ * @param {Array}  [opciones.intentos]    Partida decodificada (result-code.js).
+ * @param {object} [opciones.dailyStats]  Fila de `daily_stats` para el Top %.
  * @returns {Promise<Buffer>} JPEG 1200×630.
  */
 export async function componerTarjetaOG(
   foto,
   {
     intentos = null,
+    dailyStats = null,
     overlayBase64 = OVERLAY_PNG_BASE64,
     marcadoresBase64 = MARCADORES_BASE64,
+    badgeSprites = BADGE_SPRITES,
   } = {}
 ) {
   const base = await sharp({
@@ -193,6 +317,8 @@ export async function componerTarjetaOG(
       top: CARD_Y,
       left: CARD_X,
     });
+    const badge = calcularBadge(intentos, dailyStats);
+    capas.push(...construirCapasBadge(badge, badgeSprites));
   }
   if (rejilla) {
     capas.push({ input: rejilla, top: 0, left: 0 });

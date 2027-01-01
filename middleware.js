@@ -135,11 +135,27 @@ function aplicarPuerta(request, url) {
 // sirve la página normal con la tarjeta genérica.
 const RUTA_RESULTADO = /^\/r\/(\d{2}-\d{2})\/([0-7]{0,5})\/?$/;
 
-function reescribirEtiquetas(html, fecha, codigo) {
-  const tarjeta = `https://cochedeldia.com/api/og-image?d=${fecha}&r=${codigo}`;
+// Resuelve el titular de pique a partir del código de la URL sin tocar la DB:
+// último dígito "7" (marca+modelo+año) = victoria en N intentos; si no, "X/5".
+function titularDeResultado(codigo) {
+  if (!codigo) return null;
+  const gano = codigo[codigo.length - 1] === "7";
+  if (gano) {
+    const n = codigo.length;
+    return n === 1
+      ? "Coche del Día · 1/5 — A la primera. ¿Te atreves?"
+      : `Coche del Día · ${n}/5 — ¿Lo sacas en menos?`;
+  }
+  return "Coche del Día · X/5 — Hoy es un hueso. ¿Puedes sacarlo?";
+}
+
+function reescribirEtiquetas(html, fecha, codigo, origin = "https://cochedeldia.com") {
+  const tarjeta = `${origin}/api/og-image?d=${fecha}&r=${codigo}`;
+  const urlCompartida = `${origin}/r/${fecha}/${codigo}`;
+  const titular = titularDeResultado(codigo);
   // Sustitución por atributo completo y no por búsqueda de la URL suelta: así
   // da igual si algún día cambia el valor por defecto en index.html.
-  return html
+  let out = html
     .replace(
       /(<meta\s+property="og:image"\s+content=")[^"]*(")/,
       `$1${tarjeta}$2`
@@ -151,7 +167,28 @@ function reescribirEtiquetas(html, fecha, codigo) {
     .replace(
       /(<meta\s+name="twitter:image"\s+content=")[^"]*(")/,
       `$1${tarjeta}$2`
+    )
+    .replace(
+      /(<meta\s+property="og:url"\s+content=")[^"]*(")/,
+      `$1${urlCompartida}$2`
+    )
+    .replace(
+      /(<meta\s+name="twitter:url"\s+content=")[^"]*(")/,
+      `$1${urlCompartida}$2`
     );
+
+  if (titular) {
+    out = out
+      .replace(
+        /(<meta\s+property="og:title"\s+content=")[^"]*(")/,
+        `$1${titular}$2`
+      )
+      .replace(
+        /(<meta\s+name="twitter:title"\s+content=")[^"]*(")/,
+        `$1${titular}$2`
+      );
+  }
+  return out;
 }
 
 async function servirEnlaceCompartido(request, url) {
@@ -167,7 +204,9 @@ async function servirEnlaceCompartido(request, url) {
   if (!res.ok) return null;
 
   const html = await res.text();
-  return new Response(reescribirEtiquetas(html, fecha, codigo), {
+  // Usamos url.origin para que los deploys Preview de Vercel también sirvan
+  // SU propio /api/og-image al probar enlaces /r/* antes de mergear.
+  return new Response(reescribirEtiquetas(html, fecha, codigo, url.origin), {
     status: 200,
     headers: {
       "content-type": "text/html; charset=utf-8",

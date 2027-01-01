@@ -35,6 +35,7 @@ import { track } from "../../lib/analytics";
 import { flagImagePath } from "../../data/countries";
 import { apiUrl } from "../../lib/apiUrl";
 import { puntuacionDelDia } from "../../lib/puntos";
+import { buildShareText } from "../../lib/shareText";
 import { compartirEnApp } from "../../lib/compartir";
 import { useToast } from "../Toast";
 import { Icon, I, MicroIcon, MICRO } from "./icons";
@@ -267,11 +268,21 @@ export default function EndScreen({
   // Percentil: solo se enseña si hay dato y ventaja real (el hook lo deja en 0
   // para quien pierde o cuando aún no hay partidas suficientes).
   const pct = daily.ready && won ? daily.betterThanPct : 0;
+  // Texto vivo de compartir: cuando /api/daily-stats responde, se enriquece al
+  // vuelo con "(Top X% hoy)" o "(solo lo sacó el X%)" y el enlace /r/DD-MM/COD.
+  // Si el panel se montara sin intentos (tests/defensivo), cae al prop.
+  const textoCompartir =
+    Array.isArray(guesses) && guesses.length > 0
+      ? buildShareText(guesses, streak, max, undefined, {
+          daily: daily.ready ? daily : null,
+          locale,
+        })
+      : shareText;
 
   async function copyShare() {
     haptic.impactLight();
     try {
-      const finalShareText = shareText;
+      const finalShareText = textoCompartir;
 
       // En la app, la hoja nativa: el WebView no trae `navigator.share` y esto
       // caía al portapapeles (ver lib/compartir.js). Fuera de la app devuelve
@@ -495,8 +506,8 @@ export default function EndScreen({
               <textarea
                 readOnly
                 autoFocus
-                rows={shareText.split("\n").length}
-                value={shareText}
+                rows={textoCompartir.split("\n").length}
+                value={textoCompartir}
                 onFocus={(e) => e.currentTarget.select()}
               />
             </label>

@@ -5,8 +5,8 @@
 //   · api/og-image.js               → la tarjeta VIVA, con el recorte a todo
 //                                     color del intento 1 del coche de hoy,
 //                                     la rejilla del jugador y la píldora de
-//                                     percentil («TOP X% HOY» / «SOLO EL X%
-//                                     LO SACÓ») calculada desde daily_stats.
+//                                     percentil («TOP X% HOY» / «SOLO X% LO
+//                                     SACÓ» / «X% LO SACÓ») desde daily_stats.
 //   · scripts/generate-og-image.mjs → la capa fija pre-renderizada (con Mona
 //                                     Sans + Geist Mono locales) y el respaldo
 //                                     estático (public/og-image.jpg).
@@ -16,7 +16,7 @@
 // POR QUÉ EL TEXTO NO SE DIBUJA EN TIEMPO DE EJECUCIÓN
 //   El runtime de producción no depende de fuentes instaladas en el SO. Toda
 //   la tipografía —wordmark, píldora «INTENTO 1 / 5», los seis marcadores
-//   1/5…X/5 y los glifos monoespaciados (0-9, %, «TOP », « HOY», «SOLO EL »,
+//   1/5…X/5 y los glifos monoespaciados (0-9, %, «TOP », « HOY», «SOLO »,
 //   « LO SACÓ») en Geist Mono— se pre-renderiza en `npm run og:build` dentro
 //   de `og-overlay.js`. En el servidor solo se redimensiona la foto a color,
 //   se colocan los sprites pre-renderizados y se rasteriza la rejilla con
@@ -46,30 +46,31 @@ export const FOTO_W = 508;
 export const FOTO_H = 538;
 export const FOTO_R = 14;
 
-// Tarjeta de resultado compartido (lado izquierdo inferior). Cuando hay `?r=`,
-// el PNG pre-renderizado del marcador (1/5…X/5) sustituye la tarjeta genérica
-// ocupando exactamente esta caja, y a su derecha se dibuja la rejilla viva.
+// Tarjeta de resultado compartido (lado izquierdo). Sin subtítulo redundante
+// arriba (Telegram/WhatsApp ya enseñan og:description), la tarjeta crece hasta
+// 296px de alto para que el marcador, la píldora TOP X% y la rejilla se lean
+// sin esfuerzo en una burbuja de móvil (~320px de ancho).
 export const CARD_X = 56;
-export const CARD_Y = 312;
-export const CARD_W = 528;
-export const CARD_H = 224;
-export const CARD_R = 18;
+export const CARD_Y = 244;
+export const CARD_W = 536;
+export const CARD_H = 296;
+export const CARD_R = 20;
 
-// Píldora dinámica de percentil («TOP 14% HOY» / «SOLO EL 31% LO SACÓ»)
+// Píldora dinámica de percentil («TOP 21% HOY» / «SOLO 31% LO SACÓ» / «72% LO SACÓ»)
 // situada debajo del marcador grande dentro de la tarjeta de resultado.
 export const BADGE_X = CARD_X + 28;
-export const BADGE_Y = CARD_Y + 154;
-export const BADGE_H = 36;
-export const BADGE_R = 8;
-export const BADGE_PAD_X = 14;
-export const BADGE_SPRITE_H = 24;
+export const BADGE_Y = CARD_Y + 206;
+export const BADGE_H = 52;
+export const BADGE_R = 11;
+export const BADGE_PAD_X = 18;
+export const BADGE_SPRITE_H = 30;
 
 // Mínimo de partidas en daily_stats para enseñar el porcentaje (misma regla
 // que src/components/configurator/dailyStats.jsx).
 const MIN_GAMES_BADGE = 5;
 
 // Zona reservada a la rejilla de intentos dentro de la tarjeta de resultado.
-const GRID_CENTER_X = CARD_X + 422;
+const GRID_CENTER_X = CARD_X + 434;
 const GRID_CENTER_Y = CARD_Y + Math.round(CARD_H / 2);
 
 // Tokens «Asfalto» noche para los cuadros de veredicto (DESIGN.md §2).
@@ -90,15 +91,16 @@ async function procesarFoto(entrada) {
 }
 
 // Rejilla de veredicto «Asfalto» (3 columnas × 1..5 filas) dibujada con formas
-// vectoriales puras (<rect> + <path>), cero texto.
+// vectoriales puras (<rect> + <path>), cero texto. Tamaños generosos para que
+// los checks y cruces se distingan claros al reducir la tarjeta a 320px.
 function dibujarRejilla(intentos) {
   if (!intentos?.length) return null;
   const filas = intentos.slice(0, 5);
   const n = filas.length;
 
-  const cell = n >= 5 ? 27 : 32;
-  const gap = n >= 5 ? 6 : 7;
-  const radio = n >= 5 ? 6 : 7;
+  const cell = n >= 5 ? 36 : 42;
+  const gap = n >= 5 ? 8 : 9;
+  const radio = n >= 5 ? 8 : 9;
 
   const totalW = 3 * cell + 2 * gap;
   const totalH = n * cell + (n - 1) * gap;
@@ -112,7 +114,7 @@ function dibujarRejilla(intentos) {
           const x = x0 + c * (cell + gap);
           const y = y0 + f * (cell + gap);
           if (ok) {
-            const p1x = (x + cell * 0.27).toFixed(1);
+            const p1x = (x + cell * 0.26).toFixed(1);
             const p1y = (y + cell * 0.52).toFixed(1);
             const p2x = (x + cell * 0.44).toFixed(1);
             const p2y = (y + cell * 0.69).toFixed(1);
@@ -120,17 +122,17 @@ function dibujarRejilla(intentos) {
             const p3y = (y + cell * 0.34).toFixed(1);
             return (
               `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="${radio}" fill="${VERDE}"/>` +
-              `<path d="M${p1x} ${p1y} L${p2x} ${p2y} L${p3x} ${p3y}" fill="none" stroke="${VERDE_TINTA}" stroke-width="2.7" stroke-linecap="round" stroke-linejoin="round"/>`
+              `<path d="M${p1x} ${p1y} L${p2x} ${p2y} L${p3x} ${p3y}" fill="none" stroke="${VERDE_TINTA}" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>`
             );
           }
-          const m = cell * 0.33;
+          const m = cell * 0.32;
           const x1 = (x + m).toFixed(1);
           const y1 = (y + m).toFixed(1);
           const x2 = (x + cell - m).toFixed(1);
           const y2 = (y + cell - m).toFixed(1);
           return (
             `<rect x="${x}" y="${y}" width="${cell}" height="${cell}" rx="${radio}" fill="${FALLO_BG}"/>` +
-            `<path d="M${x1} ${y1} L${x2} ${y2} M${x2} ${y1} L${x1} ${y2}" fill="none" stroke="${FALLO_TINTA}" stroke-width="2.2" stroke-linecap="round"/>`
+            `<path d="M${x1} ${y1} L${x2} ${y2} M${x2} ${y1} L${x1} ${y2}" fill="none" stroke="${FALLO_TINTA}" stroke-width="2.8" stroke-linecap="round"/>`
           );
         })
         .join("")
@@ -160,7 +162,7 @@ export function claveMarcador(intentos) {
  * Acepta tanto el formato de tabla Supabase (`total_games`, `attempt_1`…) como
  * el formato normalizado (`totalGames`, `distribution`).
  *
- * @returns {{ tipo: "top"|"solo", pct: number } | null}
+ * @returns {{ tipo: "top"|"solo"|"acierto", pct: number } | null}
  */
 export function calcularBadge(intentos, dailyStats) {
   const clave = claveMarcador(intentos);
@@ -187,18 +189,21 @@ export function calcularBadge(intentos, dailyStats) {
     for (let i = attempts; i < 5; i++) worse += dist[i] || 0;
     const betterThanPct = Math.round((worse / totalGames) * 100);
     // Solo mostramos «TOP X% HOY» cuando el resultado está en la mitad
-    // superior del día (Top 1%..Top 50%): evita etiquetas poco favorecedoras.
+    // superior del día (Top 1%..Top 50%).
     if (betterThanPct >= 50) {
       return { tipo: "top", pct: Math.max(1, Math.min(50, 100 - betterThanPct)) };
     }
     return null;
   }
 
-  // En derrota: si hoy fue un coche difícil (≤65% de acierto), el dato valida
-  // la dificultad en la tarjeta sin necesidad de texto extra en el chat.
+  // En derrota: si hay tasa real de acierto, siempre aporta contexto al grupo
+  // («SOLO 31% LO SACÓ» en coches duros ≤55%, «72% LO SACÓ» en coches normales).
   const winRate = Math.round((wins / totalGames) * 100);
-  if (winRate > 0 && winRate <= 65) {
+  if (winRate > 0 && winRate <= 55) {
     return { tipo: "solo", pct: winRate };
+  }
+  if (winRate > 55 && winRate <= 99) {
+    return { tipo: "acierto", pct: winRate };
   }
   return null;
 }
@@ -217,7 +222,7 @@ function construirCapasBadge(badge, sprites) {
     const pillW = s.w + BADGE_PAD_X * 2;
     const pillSvg = Buffer.from(
       `<svg width="${pillW}" height="${BADGE_H}" xmlns="http://www.w3.org/2000/svg">` +
-        `<rect x="0.5" y="0.5" width="${pillW - 1}" height="${BADGE_H - 1}" rx="${BADGE_R}" fill="#252930" stroke="#3c4149" stroke-width="1"/>` +
+        `<rect x="0.75" y="0.75" width="${pillW - 1.5}" height="${BADGE_H - 1.5}" rx="${BADGE_R}" fill="#252930" stroke="#424852" stroke-width="1.5"/>` +
         `</svg>`
     );
     return [
@@ -231,13 +236,15 @@ function construirCapasBadge(badge, sprites) {
   }
 
   const esTop = badge.tipo === "top";
+  const esSolo = badge.tipo === "solo";
   const paleta = esTop ? sprites.oro : sprites.rojo;
-  const pre = esTop ? sprites.topPre : sprites.soloPre;
+  const pre = esTop ? sprites.topPre : esSolo ? sprites.soloPre : null;
   const suf = esTop ? sprites.topSuf : sprites.soloSuf;
-  if (!paleta || !pre?.b64 || !suf?.b64) return [];
+  if (!paleta || !suf?.b64 || (pre !== null && !pre?.b64)) return [];
 
   const chars = `${Math.max(1, Math.min(99, Math.round(badge.pct)))}%`.split("");
-  const secuencia = [pre];
+  const secuencia = [];
+  if (pre) secuencia.push(pre);
   for (const ch of chars) {
     const sp = paleta[ch];
     if (!sp?.b64) return [];
@@ -247,12 +254,12 @@ function construirCapasBadge(badge, sprites) {
 
   const textoW = secuencia.reduce((acc, s) => acc + s.w, 0);
   const pillW = textoW + BADGE_PAD_X * 2;
-  const fill = esTop ? "rgba(232, 200, 110, 0.14)" : "rgba(248, 104, 82, 0.14)";
-  const stroke = esTop ? "rgba(232, 200, 110, 0.40)" : "rgba(248, 104, 82, 0.40)";
+  const fill = esTop ? "rgba(232, 200, 110, 0.16)" : "rgba(248, 104, 82, 0.15)";
+  const stroke = esTop ? "rgba(232, 200, 110, 0.48)" : "rgba(248, 104, 82, 0.44)";
 
   const pillSvg = Buffer.from(
     `<svg width="${pillW}" height="${BADGE_H}" xmlns="http://www.w3.org/2000/svg">` +
-      `<rect x="0.5" y="0.5" width="${pillW - 1}" height="${BADGE_H - 1}" rx="${BADGE_R}" fill="${fill}" stroke="${stroke}" stroke-width="1"/>` +
+      `<rect x="0.75" y="0.75" width="${pillW - 1.5}" height="${BADGE_H - 1.5}" rx="${BADGE_R}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>` +
       `</svg>`
   );
 
@@ -270,14 +277,7 @@ function construirCapasBadge(badge, sprites) {
 }
 
 /**
- * Compone la tarjeta completa (1200×630 JPEG):
- *   1. Lienzo base grafito «Asfalto».
- *   2. Foto del coche del día A TODO COLOR colocada en el hueco derecho.
- *   3. Capa fija «Asfalto» por encima (enmascara las esquinas redondeadas del
- *      hueco de foto y pinta el bisel, el wordmark y la píldora «INTENTO 1 / 5»).
- *   4. Si hay partida (`intentos`), la tarjeta pre-renderizada del marcador
- *      (1/5…X/5), la píldora viva de percentil («TOP X% HOY» / «SOLO EL X% LO
- *      SACÓ») y la rejilla vectorial viva.
+ * Compone la tarjeta completa (1200×630 JPEG).
  *
  * @param {Buffer|string} foto  Bytes de la imagen (o ruta, para el script).
  * @param {object} [opciones]

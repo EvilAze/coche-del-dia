@@ -1,19 +1,8 @@
 // scripts/generate-og-image.mjs
 //
 // Pre-renderiza las piezas fijas de la tarjeta Open Graph (1200×630, estética
-// «Asfalto») usando Chromium local (playwright-core) + las fuentes reales del
-// proyecto (`public/fonts/mona-sans` y `geist-mono`) + la silueta del logo
-// (`assets/brand-logo-source.png`).
-//
-// Por qué se pre-renderiza aquí y no en el servidor: evita depender de fuentes
-// instaladas en el sistema operativo del servidor.
-//
-// Produce:
-//   1. api/_lib/og-overlay.js  → OVERLAY_PNG_BASE64, MARCADORES_BASE64
-//      (tarjetas 1/5…5/5, X/5) y BADGE_SPRITES (glifos Geist Mono para pintar
-//      en vivo «TOP X% HOY» y «SOLO EL X% LO SACÓ» sin fuentes en servidor).
-//   2. public/og-image.jpg     → respaldo estático completo compuesto por la
-//      misma `componerTarjetaOG` que usa `api/og-image.js`.
+// «Asfalto», optimizada para leerse en burbujas móviles de WhatsApp/Telegram)
+// usando Chromium local + Mona Sans + Geist Mono + la silueta del logo.
 //
 // Uso:
 //   npm run og:build
@@ -100,8 +89,6 @@ function iniciarServidorFuentes() {
   });
 }
 
-// Extrae la silueta del coupé desde assets/brand-logo-source.png en blanco
-// hueso (#f5f6f7), igual que scripts/gen-store-graphics.mjs.
 async function siluetaBlancaBase64() {
   const { data, info } = await sharp(MASTER)
     .ensureAlpha()
@@ -178,52 +165,47 @@ function htmlBase(fontBase, carB64) {
   .izq {
     position: absolute;
     left: ${CARD_X}px;
-    top: 46px;
+    top: 44px;
     width: ${CARD_W}px;
   }
   .marca-fila {
     display: flex;
     align-items: center;
     gap: 14px;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
   }
   .mini-coche {
-    width: 72px;
+    width: 76px;
     height: auto;
     display: block;
   }
   .kicker {
     font-family: 'Geist Mono', monospace;
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 600;
-    letter-spacing: 0.14em;
+    letter-spacing: 0.13em;
     color: #ff5d36;
     text-transform: uppercase;
   }
   h1 {
-    font-size: 66px;
+    font-size: 70px;
     font-weight: 700;
-    line-height: 1.02;
+    line-height: 1.0;
     letter-spacing: -0.028em;
     color: #f5f6f7;
   }
   .rayas {
-    width: 184px;
+    width: 204px;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    margin: 18px 0 18px;
+    gap: 6px;
+    margin-top: 18px;
   }
-  .r1 { height: 5px; border-radius: 2px; background: #ff4a1f; }
-  .r2 { height: 2px; border-radius: 2px; background: #ff4a1f; opacity: 0.72; }
-  .sub {
-    font-size: 22px;
-    font-weight: 400;
-    line-height: 1.35;
-    color: #a3a9b5;
-  }
+  .r1 { height: 6px; border-radius: 3px; background: #ff4a1f; }
+  .r2 { height: 2.5px; border-radius: 2px; background: #ff4a1f; opacity: 0.72; }
 
-  /* Tarjeta genérica (visible solo cuando NO se superpone un marcador ?r=) */
+  /* Tarjeta genérica (visible cuando NO hay ?r=): mismas proporciones altas
+     que la tarjeta de resultado para máxima legibilidad en móvil. */
   .tarjeta-generica {
     position: absolute;
     left: ${CARD_X}px;
@@ -231,32 +213,32 @@ function htmlBase(fontBase, carB64) {
     width: ${CARD_W}px;
     height: ${CARD_H}px;
     background: #1b1e22;
-    border: 1px solid rgba(255, 255, 255, 0.09);
+    border: 1px solid rgba(255, 255, 255, 0.10);
     border-radius: ${CARD_R}px;
-    padding: 28px 30px;
+    padding: 32px 30px;
     display: flex;
     align-items: center;
-    gap: 28px;
+    gap: 30px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
   }
   .mini-rejilla {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
     flex: none;
   }
   .mini-fila {
     display: flex;
-    gap: 8px;
+    gap: 10px;
   }
   .celda {
-    width: 34px;
-    height: 34px;
-    border-radius: 8px;
+    width: 42px;
+    height: 42px;
+    border-radius: 9px;
     display: flex;
     align-items: center;
     justify-content: center;
-    font-size: 16px;
+    font-size: 20px;
     font-weight: 700;
     background: #2a2e35;
     color: #8b929e;
@@ -266,25 +248,25 @@ function htmlBase(fontBase, carB64) {
   .gen-texto {
     display: flex;
     flex-direction: column;
-    gap: 8px;
+    gap: 10px;
   }
   .gen-kicker {
     font-family: 'Geist Mono', monospace;
-    font-size: 13px;
+    font-size: 16px;
     font-weight: 600;
     letter-spacing: 0.12em;
     text-transform: uppercase;
     color: #e8c86e;
   }
   .gen-titulo {
-    font-size: 24px;
+    font-size: 30px;
     font-weight: 700;
-    line-height: 1.2;
+    line-height: 1.15;
     color: #f5f6f7;
-    letter-spacing: -0.015em;
+    letter-spacing: -0.02em;
   }
   .gen-pie {
-    font-size: 16px;
+    font-size: 19px;
     color: #a3a9b5;
   }
 
@@ -293,10 +275,10 @@ function htmlBase(fontBase, carB64) {
     left: ${CARD_X}px;
     top: 562px;
     font-family: 'Geist Mono', monospace;
-    font-size: 16px;
+    font-size: 18px;
     font-weight: 500;
     letter-spacing: 0.06em;
-    color: #8b929e;
+    color: #9da4b0;
   }
 
   .bisel {
@@ -326,7 +308,6 @@ function htmlBase(fontBase, carB64) {
         <div class="r1"></div>
         <div class="r2"></div>
       </div>
-      <p class="sub">Adivina marca, modelo y año en 5 intentos.</p>
     </div>
 
     <div class="tarjeta-generica">
@@ -345,7 +326,7 @@ function htmlBase(fontBase, carB64) {
       <div class="gen-texto">
         <span class="gen-kicker">ZOOM PROGRESIVO</span>
         <span class="gen-titulo">¿Qué coche es hoy?</span>
-        <span class="gen-pie">Un reto nuevo cada 24 h · Gratis</span>
+        <span class="gen-pie">5 intentos · Gratis</span>
       </div>
     </div>
 
@@ -356,6 +337,8 @@ function htmlBase(fontBase, carB64) {
 </html>`;
 }
 
+// Píldora «INTENTO 1 / 5» en la esquina SUPERIOR IZQUIERDA de la foto: así la
+// lupa de ampliación que Telegram pinta arriba a la derecha no la tapa nunca.
 function htmlCromoSobreFoto(fontBase) {
   return `<!doctype html>
 <html>
@@ -378,20 +361,20 @@ function htmlCromoSobreFoto(fontBase) {
     width: ${FOTO_W}px;
     height: ${FOTO_H}px;
     border-radius: ${FOTO_R}px;
-    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.10);
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
   }
   .pill {
     position: absolute;
-    top: 16px;
-    right: 16px;
-    background: rgba(18, 19, 22, 0.86);
-    border: 1px solid rgba(255, 255, 255, 0.16);
+    top: 18px;
+    left: 18px;
+    background: rgba(18, 19, 22, 0.88);
+    border: 1px solid rgba(255, 255, 255, 0.18);
     color: #f5f6f7;
     font-family: 'Geist Mono', monospace;
-    font-size: 14px;
+    font-size: 16px;
     font-weight: 600;
     letter-spacing: 0.08em;
-    padding: 8px 14px;
+    padding: 9px 16px;
     border-radius: 999px;
     box-shadow: 0 6px 18px rgba(0, 0, 0, 0.45);
   }
@@ -405,9 +388,9 @@ function htmlCromoSobreFoto(fontBase) {
 </html>`;
 }
 
-// Tarjetas de marcador (528×224). La zona inferior izquierda (y=154..190) se
-// deja libre para la píldora dinámica («TOP X% HOY» / «SOLO EL X% LO SACÓ» /
-// «RETO DE HOY») que compone `api/_lib/og-card.js` en tiempo real.
+// Tarjetas de marcador (536×296). Escala pensada para leerse de un vistazo en
+// móvil: kicker a 17px, cifra gigante a 112px y hueco inferior (y=206..258)
+// reservado para la píldora viva de percentil («TOP 21% HOY» / «SOLO 31% LO SACÓ»).
 const META_MARCADOR = {
   "1": { kicker: "A QUEMARROPA", kickerColor: "#e8c86e", scoreColor: "#e8c86e" },
   "2": { kicker: "RESUELTO", kickerColor: "#3fcf8e", scoreColor: "#f5f6f7" },
@@ -441,32 +424,32 @@ function htmlMarcador(fontBase, clave) {
     background: #1b1e22;
     border: 1px solid rgba(255, 255, 255, 0.11);
     border-radius: ${CARD_R}px;
-    padding: 28px 28px;
+    padding: 32px 28px;
     box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
   }
   .kicker {
     font-family: 'Geist Mono', monospace;
-    font-size: 13px;
+    font-size: 17px;
     font-weight: 600;
-    letter-spacing: 0.12em;
+    letter-spacing: 0.11em;
     color: ${m.kickerColor};
-    margin-bottom: 10px;
+    margin-bottom: 12px;
   }
   .score {
-    font-size: 88px;
+    font-size: 112px;
     font-weight: 700;
-    line-height: 0.92;
+    line-height: 0.90;
     letter-spacing: -0.03em;
     color: ${m.scoreColor};
     font-variant-numeric: tabular-nums;
   }
   .divisor {
     position: absolute;
-    left: 322px;
-    top: 26px;
-    bottom: 26px;
+    left: 332px;
+    top: 30px;
+    bottom: 30px;
     width: 1px;
-    background: rgba(255, 255, 255, 0.09);
+    background: rgba(255, 255, 255, 0.10);
   }
 </style>
 </head>
@@ -480,16 +463,15 @@ function htmlMarcador(fontBase, clave) {
 </html>`;
 }
 
-// Pre-renderiza un conjunto de sprites de texto Geist Mono a la misma altura y
-// línea base (`BADGE_SPRITE_H`) para componer «TOP X% HOY» y «SOLO EL X% LO SACÓ»
-// en el servidor sin necesitar fuentes instaladas.
+// Sprites Geist Mono a 20px (casi +50% respecto a v1) para que la píldora
+// «TOP 21% HOY» / «SOLO 31% LO SACÓ» / «72% LO SACÓ» se lea nítida en móvil.
 async function generarSpritesBadge(browser, fontBase) {
   const items = [
     { key: "topPre", text: "TOP ", color: "#e8c86e" },
     { key: "topSuf", text: " HOY", color: "#e8c86e" },
-    { key: "soloPre", text: "SOLO EL ", color: "#f86852" },
+    { key: "soloPre", text: "SOLO ", color: "#f86852" },
     { key: "soloSuf", text: " LO SACÓ", color: "#f86852" },
-    { key: "fallback", text: "RETO DE HOY", color: "#9da4b0" },
+    { key: "fallback", text: "RETO DE HOY", color: "#c2c7d0" },
   ];
   const chars = ["0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "%"];
   for (const ch of chars) {
@@ -505,13 +487,13 @@ async function generarSpritesBadge(browser, fontBase) {
   ${cssFuentes(fontBase)}
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
-    width: 400px;
-    height: ${items.length * 40}px;
+    width: 480px;
+    height: ${items.length * 46}px;
     background: transparent;
     -webkit-font-smoothing: antialiased;
   }
   .fila {
-    height: 40px;
+    height: 46px;
     display: flex;
     align-items: flex-start;
   }
@@ -521,9 +503,9 @@ async function generarSpritesBadge(browser, fontBase) {
     height: ${BADGE_SPRITE_H}px;
     line-height: ${BADGE_SPRITE_H}px;
     font-family: 'Geist Mono', monospace;
-    font-size: 14px;
+    font-size: 20px;
     font-weight: 600;
-    letter-spacing: 0.06em;
+    letter-spacing: 0.04em;
     white-space: pre;
   }
 </style>
@@ -539,7 +521,7 @@ async function generarSpritesBadge(browser, fontBase) {
 </html>`;
 
   const context = await browser.newContext({
-    viewport: { width: 400, height: items.length * 40 },
+    viewport: { width: 480, height: items.length * 46 },
     deviceScaleFactor: 1,
   });
   const page = await context.newPage();
@@ -566,6 +548,15 @@ async function generarSpritesBadge(browser, fontBase) {
     else out[it.key] = entry;
   }
   await context.close();
+
+  // Guard de anchura: incluso la variante más larga («SOLO 99% LO SACÓ») debe
+  // caber holgada antes del divisor vertical en x=332 (28px margen + pill < 316).
+  const maxSoloW =
+    out.soloPre.w + out.rojo["9"].w * 2 + out.rojo["%"].w + out.soloSuf.w + 36;
+  if (28 + maxSoloW >= 324) {
+    throw new Error(`La píldora «SOLO 99% LO SACÓ» (${maxSoloW}px) invadiría el divisor`);
+  }
+
   return out;
 }
 
@@ -605,7 +596,6 @@ async function generate() {
   try {
     const carB64 = await siluetaBlancaBase64();
 
-    // 1) Capa base + perforación redondeada del hueco de foto + píldora encima.
     const basePng = await screenshotHtml(browser, W, H, htmlBase(fontBase, carB64), false);
     const cromoPng = await screenshotHtml(browser, W, H, htmlCromoSobreFoto(fontBase), true);
 
@@ -626,7 +616,6 @@ async function generate() {
       .png({ palette: true, quality: 92, compressionLevel: 9 })
       .toBuffer();
 
-    // 2) Los seis marcadores (1/5…5/5, X/5).
     const marcadores = {};
     for (const clave of CLAVES_MARCADOR) {
       const raw = await screenshotHtml(
@@ -642,16 +631,15 @@ async function generate() {
       marcadores[clave] = opt.toString("base64");
     }
 
-    // 3) Sprites Geist Mono para la píldora dinámica de percentil.
     const badgeSprites = await generarSpritesBadge(browser, fontBase);
 
     const modulo = `// api/_lib/og-overlay.js
 // GENERADO — no editar a mano. Se regenera con: npm run og:build
 //
-// La capa fija de la tarjeta Open Graph (${W}×${H}, estética «Asfalto»), ya
-// rasterizada con Mona Sans + Geist Mono: identidad de marca, bisel con hueco
-// transparente para la foto a todo color y píldora «INTENTO 1 / 5». Más los
-// seis marcadores (1/5…5/5, X/5) y los sprites Geist Mono del percentil.
+// La capa fija de la tarjeta Open Graph (${W}×${H}, estética «Asfalto»,
+// optimizada para móvil), ya rasterizada con Mona Sans + Geist Mono: identidad
+// de marca, bisel con hueco transparente para la foto a color y píldora
+// «INTENTO 1 / 5» arriba a la izquierda. Más los seis marcadores y sprites.
 export const OVERLAY_PNG_BASE64 =
   "${overlayPng.toString("base64")}";
 
@@ -666,7 +654,6 @@ export const BADGE_SPRITES = ${JSON.stringify(badgeSprites)};
       `✓ ${OUT_OVERLAY} (${Math.round(modulo.length / 1024)} KB totales: capa + 6 marcadores + sprites)`
     );
 
-    // 4) Respaldo estático (public/og-image.jpg) con las capas recién generadas.
     const fotoRespaldo = await recorteSplashRespaldo();
     const tarjeta = await componerTarjetaOG(fotoRespaldo, {
       overlayBase64: overlayPng.toString("base64"),

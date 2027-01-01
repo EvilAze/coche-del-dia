@@ -63,14 +63,14 @@ describe("calcularBadge", () => {
     expect(calcularBadge(decodeResult("00007"), facil)).toBeNull();
   });
 
-  it("en derrota en coche difícil (≤65%), devuelve 'solo' con la tasa de acierto", () => {
+  it("en derrota en coche difícil (≤55%), devuelve 'solo' con la tasa de acierto", () => {
     expect(calcularBadge(decodeResult("46666"), STATS_DIA)).toEqual({ tipo: "solo", pct: 42 });
   });
 
-  it("en derrota en coche fácil (>65%), devuelve null", () => {
+  it("en derrota en coche normal/fácil (>55%), devuelve 'acierto' con la tasa real", () => {
     expect(
-      calcularBadge(decodeResult("46666"), { ...STATS_DIA, wins: 80, losses: 20 })
-    ).toBeNull();
+      calcularBadge(decodeResult("46666"), { ...STATS_DIA, wins: 72, losses: 28 })
+    ).toEqual({ tipo: "acierto", pct: 72 });
   });
 });
 
